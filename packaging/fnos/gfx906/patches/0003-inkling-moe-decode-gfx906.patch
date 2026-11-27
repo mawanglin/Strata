@@ -1,0 +1,466 @@
+diff -ru a/engine/src/inkling2/hip/ink_hip_backend.hip.cpp b/engine/src/inkling2/hip/ink_hip_backend.hip.cpp
+--- a/engine/src/inkling2/hip/ink_hip_backend.hip.cpp
++++ b/engine/src/inkling2/hip/ink_hip_backend.hip.cpp
+@@ -762,6 +762,9 @@
+             const int v = std::atoi(ev);
+             if (v >= 16) blaslt_moe_min_b_ = v;
+         }
++        // fnOS gfx906 patch 0003: bit-identical decode direct-MoE kernels tuned on MI50 (on for gfx906; STRATA_INK_MOE_TUNED=0|1)
++        moe_tuned_ = (mem_info_.gen == AmdGen::Unknown);
++        if (const char* ev = std::getenv("STRATA_INK_MOE_TUNED")) moe_tuned_ = (ev[0] == '1');
+         // RDNA4 (gfx120x) has true 2x-rate 16x16x32 iu8 WMMA; RDNA3/3.5 (gfx11xx) wins with double-buffered FP16 WMMA!
+         use_i8_moe_wmma_ = (mem_info_.gen == AmdGen::Rdna4);
+         if (const char* ev = std::getenv("STRATA_HIP_MOE_I8")) {
+@@ -1415,7 +1418,11 @@
+         layer_all_ep2_.assign(c_.n_phys, true);
+         layer_gu_class_.assign(c_.n_phys, 3);
+         layer_dn_class_.assign(c_.n_phys, 3);
++        layer_gu_codes_.assign(c_.n_phys, 0u);
++        layer_dn_codes_.assign(c_.n_phys, 0u);
++        layer_moe_tuned_.assign(c_.n_phys, 0);
+         for (int il = 0; il < c_.n_phys; ++il) {
++            uint32_t m_gu = 0u, m_dn = 0u;
+             std::vector<GpuExpertDesc> tbl(c_.n_experts);
+             std::vector<GpuExpertDesc> peer_tbl(ep2_active_ ? c_.n_experts : 0);
+             bool all_gu_sk = true, all_gu_sf4 = true, all_gu_mx8 = true;
+@@ -1429,6 +1436,8 @@
+                     d.dn_offset = dir[dir_idx].dn_offset;
+                     d.gu_code = dir[dir_idx].gu_code_id;
+                     d.dn_code = dir[dir_idx].dn_code_id;
++                    m_gu |= 1u << (d.gu_code & 31);
++                    m_dn |= 1u << (d.dn_code & 31);
+                     if (d.gu_code != CODE_SF4) all_gu_sf4 = false;
+                     if (d.gu_code != CODE_MX8) all_gu_mx8 = false;
+                     if (d.gu_code == CODE_SF4 || d.gu_code == CODE_MX8 || d.gu_code == CODE_GGUF_RAW) all_gu_sk = false;
+@@ -1452,6 +1461,15 @@
+             }
+             layer_gu_class_[il] = all_gu_sk ? 0 : (all_gu_sf4 ? 1 : (all_gu_mx8 ? 2 : 3));
+             layer_dn_class_[il] = all_dn_sk ? 0 : (all_dn_sf4 ? 1 : (all_dn_mx8 ? 2 : 3));
++            if (layer_all_gpu_[il]) {
++                layer_gu_codes_[il] = m_gu;
++                layer_dn_codes_[il] = m_dn;
++                bool ok = m_gu != 0u && m_dn != 0u && tuned_moe_shape_ok(c_.hidden, c_.inter);
++                for (int c = 0; c < 32; ++c) {
++                    if (((m_gu | m_dn) >> c) & 1u) ok = ok && tuned_moe_code(c);
++                }
++                layer_moe_tuned_[il] = ok ? 1 : 0;
++            }
+             h_layer_exps_[il] = tbl;
+             if (!upload_raw(d_layer_exps_[il], tbl.data(), tbl.size() * sizeof(GpuExpertDesc), err)) return false;
+             if (ep2_active_) {
+@@ -1464,6 +1482,15 @@
+                 if (!hip_ok(hipSetDevice(gpu0_id_), "hipSetDevice restore0 tbl", err)) return false;
+             }
+         }
++        if (moe_tuned_) {
++            int nt = 0;
++            for (char t : layer_moe_tuned_) nt += t ? 1 : 0;
++            uint32_t all_gu = 0u, all_dn = 0u;
++            for (size_t il = 0; il < layer_gu_codes_.size(); ++il) { all_gu |= layer_gu_codes_[il]; all_dn |= layer_dn_codes_[il]; }
++            std::fprintf(stderr, "[ink-hip] expert codes in use: w13 mask 0x%x, w2 mask 0x%x\n", all_gu, all_dn);
++            std::fprintf(stderr, "[ink-hip] tuned decode MoE kernels on for %d of %d layers (STRATA_INK_MOE_TUNED=0 turns them off)\n",
++                         nt, static_cast<int>(layer_moe_tuned_.size()));
++        }
+         if (ep2_active_) {
+             std::fprintf(stderr,
+                          "[ink-hip] Dual-GPU EP2 active: GPU%d (%s, %zu exp, %.2f GiB) + GPU%d (%s, %zu exp, %.2f GiB), RAM=%zu | split=%.2f p2p=%s\n",
+@@ -4241,14 +4268,33 @@
+                 }
+                 const GpuExpertDesc* d_exps = reinterpret_cast<const GpuExpertDesc*>(d_layer_exps_[ip].dev_ptr);
+                 pmark(6);
++                const bool tuned_moe = moe_tuned_ && layer_moe_tuned_[ip];
++                if (tuned_moe) {
++                    for (int c = 0; c < 32; ++c) {
++                        if ((layer_gu_codes_[ip] >> c) & 1u) {
++                            (void)launch_moe_direct_w13_tuned(c, d_exps, tk_i, mlpf16, reinterpret_cast<half_t*>(sc_moe_act_.dev_ptr),
++                                                              B, c_.top_k, D, c_.inter, c_.situ_beta, c_.situ_lb, stream_);
++                        }
++                    }
++                } else {
+                 k_moe_direct_w13_situ<<<dim3((c_.inter + 3) / 4, B * c_.top_k), 256, 0, stream_>>>(
+                     d_exps, tk_i, mlpf16, reinterpret_cast<half_t*>(sc_moe_act_.dev_ptr),
+                     B, c_.top_k, D, c_.inter, c_.situ_beta, c_.situ_lb);
++                }
+                 pmark(7);
+                 float* y_part = reinterpret_cast<float*>(sc_bucket_y_.dev_ptr);
++                if (tuned_moe) {
++                    for (int c = 0; c < 32; ++c) {
++                        if ((layer_dn_codes_[ip] >> c) & 1u) {
++                            (void)launch_moe_direct_w2_tuned(c, d_exps, tk_i, reinterpret_cast<const half_t*>(sc_moe_act_.dev_ptr),
++                                                             y_part, B, c_.top_k, D, c_.inter, stream_);
++                        }
++                    }
++                } else {
+                 k_moe_direct_w2_par<<<dim3((D + 7) / 8, B * c_.top_k), 256, 0, stream_>>>(
+                     d_exps, tk_i, reinterpret_cast<const half_t*>(sc_moe_act_.dev_ptr),
+                     y_part, B, c_.top_k, D, c_.inter);
++                }
+                 if (visit == 0) dbg_hash(202, y_part, B, c_.top_k * D);
+                 if (all_distinct_slots && rec_slot < 0) {
+                     const size_t vstride = static_cast<size_t>(max_slots_) * 3u * static_cast<size_t>(D) * sizeof(uint16_t);
+@@ -5476,14 +5522,33 @@
+             if (use_direct_moe) {
+                 if (!fused_router_f16) k_f32_to_f16<<<(B * D + 255) / 256, 256, 0, stream_>>>(mlpin, mlpf16, B * D);
+                 pm(6);
++                const bool tuned_moe = moe_tuned_ && layer_moe_tuned_[ip];
++                if (tuned_moe) {
++                    for (int c = 0; c < 32; ++c) {
++                        if ((layer_gu_codes_[ip] >> c) & 1u) {
++                            (void)launch_moe_direct_w13_tuned(c, d_exps, tk_i, mlpf16, reinterpret_cast<half_t*>(sc_moe_act_.dev_ptr),
++                                                              B, c_.top_k, D, c_.inter, c_.situ_beta, c_.situ_lb, stream_);
++                        }
++                    }
++                } else {
+                 k_moe_direct_w13_situ<<<dim3((c_.inter + 3) / 4, B * c_.top_k), 256, 0, stream_>>>(
+                     d_exps, tk_i, mlpf16, reinterpret_cast<half_t*>(sc_moe_act_.dev_ptr),
+                     B, c_.top_k, D, c_.inter, c_.situ_beta, c_.situ_lb);
++                }
+                 pm(7);
+                 float* y_part = reinterpret_cast<float*>(sc_bucket_y_.dev_ptr);
++                if (tuned_moe) {
++                    for (int c = 0; c < 32; ++c) {
++                        if ((layer_dn_codes_[ip] >> c) & 1u) {
++                            (void)launch_moe_direct_w2_tuned(c, d_exps, tk_i, reinterpret_cast<const half_t*>(sc_moe_act_.dev_ptr),
++                                                             y_part, B, c_.top_k, D, c_.inter, stream_);
++                        }
++                    }
++                } else {
+                 k_moe_direct_w2_par<<<dim3((D + 7) / 8, B * c_.top_k), 256, 0, stream_>>>(
+                     d_exps, tk_i, reinterpret_cast<const half_t*>(sc_moe_act_.dev_ptr),
+                     y_part, B, c_.top_k, D, c_.inter);
++                }
+                 if (visit == 0) dbg_hash(202, y_part, B, c_.top_k * D);
+                 k_moe_direct_reduce<<<dim3((D + 255) / 256, B), 256, 0, stream_>>>(
+                     y_part, tk_w, moeout, B, c_.top_k, D);
+@@ -5865,6 +5930,10 @@
+     };
+     int blaslt_moe_min_b_ = 999999;
+     bool use_i8_moe_wmma_ = true;
++    bool moe_tuned_ = false;          // fnOS gfx906 patch 0003: tuned decode direct-MoE kernels
++    std::vector<uint32_t> layer_gu_codes_;  // per layer: bit c set when some expert's w13 uses code c (0 = not all on GPU)
++    std::vector<uint32_t> layer_dn_codes_;
++    std::vector<char> layer_moe_tuned_;     // per layer: every code is covered by the tuned kernels
+     KvDtype default_kv_dtype_ = KvDtype::FP16;
+     bool has_dspark_ = false;
+     int max_slots_ = 1;
+diff -ru a/engine/src/inkling2/hip/ink_hip_codecs.hip.h b/engine/src/inkling2/hip/ink_hip_codecs.hip.h
+--- a/engine/src/inkling2/hip/ink_hip_codecs.hip.h
++++ b/engine/src/inkling2/hip/ink_hip_codecs.hip.h
+@@ -3267,6 +3267,317 @@
+     if (lane == 0) y_part[static_cast<size_t>(slot_k) * D + row] = yk;
+ }
+ 
++// =================================================================================================
++// gfx906 (MI50/MI60, Vega20) decode MoE: tuned direct-expert kernels (fnOS package patch 0003).
++// Same per-row math and accumulation order as k_moe_direct_w13_situ / k_moe_direct_w2_par, so the
++// outputs are bit-identical; they only change how the work is spread so Vega20 keeps more loads in
++// flight: the S_K format is a template parameter (no runtime switch, superblock loop fully unrolled,
++// ~40 VGPRs instead of 83 -> twice the occupancy), and SF4 handles 4 (w13) / 2 (w2) rows per wave.
++// Measured on one MI50 32 GB (synthetic experts, B=1, top_k=8, D=2304, inter=1152), per launch:
++//   w13: SF4 88.6 -> 59.5 us, S3_K 119 -> 81, S4_K 175 -> 74, S5_K 180 -> 85, S6_K 183 -> 87
++//   w2 : SF4 58.7 -> 31.2 us, S3_K  73 -> 49, S4_K 113 -> 42, S5_K 116 -> 48, S6_K 117 -> 50
++// Chosen per layer from the host: one launch per code present in the layer (SQ-15 mixes codes inside a layer),
++// each block skips the experts of the other codes; a layer with any other code keeps the upstream kernels.
++// =================================================================================================
++template <int R>
++__global__ void __launch_bounds__(256) __attribute__((amdgpu_waves_per_eu(4))) k_moe_direct_w13_situ_sf4_rows(
++    const GpuExpertDesc* __restrict__ exps, const int32_t* __restrict__ topk_ids, const half_t* __restrict__ X_f16,
++    half_t* __restrict__ act_out, int B, int top_k, int D, int inter, float beta, float lb, int only_code) {
++    const int slot_k = blockIdx.y;
++    if (slot_k >= B * top_k) return;
++    const int b = slot_k / top_k;
++    const GpuExpertDesc desc = exps[topk_ids[slot_k]];
++    if (!desc.body || desc.gu_code != only_code) return;  // other codes of a mixed layer: their own launch
++    const int tid = threadIdx.x, wave = tid >> 5, lane = tid & 31;
++    const int jbase = blockIdx.x * 4 * R + (wave >> 1);
++    const half_t* xrow = X_f16 + static_cast<size_t>(b) * D;
++    __shared__ alignas(16) half_t sX[2304];
++    __shared__ uint32_t s_sf4_pair[256];
++    __shared__ float s_sf4_sc[256];
++    __shared__ float s_gu[8 * R];
++    {
++        const int d8 = D >> 3;
++        const uint4* x8 = reinterpret_cast<const uint4*>(xrow);
++        uint4* sx8 = reinterpret_cast<uint4*>(sX);
++        for (int i = tid; i < d8; i += 256) sx8[i] = x8[i];
++    }
++    {
++        const hv2 hp = {sf4_e2m1_f16(static_cast<uint32_t>(tid) & 15u), sf4_e2m1_f16(static_cast<uint32_t>(tid) >> 4)};
++        s_sf4_pair[tid] = __builtin_bit_cast(uint32_t, hp);
++        s_sf4_sc[tid] = e4m3fn_to_f32(static_cast<uint8_t>(tid));
++    }
++    __syncthreads();
++    float acc[R];
++#pragma unroll
++    for (int r = 0; r < R; ++r) acc[r] = 0.0f;
++    const float* hdr = reinterpret_cast<const float*>(desc.body);
++    const float outer = hdr[0] / hdr[1];
++    const uint8_t* packed = desc.body + 16;
++    const uint8_t* scales = packed + static_cast<size_t>(2 * inter) * (D >> 1);
++    const int nblk = D >> 4;
++    for (int blk = lane; blk < nblk; blk += 32) {
++        const uint4 x0 = *reinterpret_cast<const uint4*>(sX + (blk << 4));
++        const uint4 x1 = *reinterpret_cast<const uint4*>(sX + (blk << 4) + 8);
++        uint2 raw[R];
++        uint8_t sb[R];
++#pragma unroll
++        for (int r = 0; r < R; ++r) {
++            const int row = ((jbase + 4 * r) << 1) | (wave & 1);
++            raw[r] = *reinterpret_cast<const uint2*>(packed + static_cast<size_t>(row) * (D >> 1) + blk * 8);
++            sb[r] = scales[static_cast<size_t>(row) * (D >> 4) + blk];
++        }
++#pragma unroll
++        for (int r = 0; r < R; ++r) {
++            const float sc = s_sf4_sc[sb[r]] * outer;
++            float d = fdot2_f32(s_sf4_pair[raw[r].x & 0xFFu], x0.x, 0.0f);
++            d = fdot2_f32(s_sf4_pair[(raw[r].x >> 8) & 0xFFu], x0.y, d);
++            d = fdot2_f32(s_sf4_pair[(raw[r].x >> 16) & 0xFFu], x0.z, d);
++            d = fdot2_f32(s_sf4_pair[(raw[r].x >> 24) & 0xFFu], x0.w, d);
++            d = fdot2_f32(s_sf4_pair[raw[r].y & 0xFFu], x1.x, d);
++            d = fdot2_f32(s_sf4_pair[(raw[r].y >> 8) & 0xFFu], x1.y, d);
++            d = fdot2_f32(s_sf4_pair[(raw[r].y >> 16) & 0xFFu], x1.z, d);
++            d = fdot2_f32(s_sf4_pair[(raw[r].y >> 24) & 0xFFu], x1.w, d);
++            acc[r] = fmaf(d, sc, acc[r]);
++        }
++    }
++#pragma unroll
++    for (int r = 0; r < R; ++r) {
++        const float val = wave32_sum(acc[r]);
++        if (lane == 0) s_gu[r * 8 + wave] = val;
++    }
++    __syncthreads();
++    if (lane == 0 && (wave & 1) == 0) {
++#pragma unroll
++        for (int r = 0; r < R; ++r) {
++            const int j = jbase + 4 * r;
++            float v = situ_f32(s_gu[r * 8 + wave], s_gu[r * 8 + wave + 1], beta, lb);
++            if (desc.dn_code != CODE_SF4 && desc.dn_code != CODE_MX8 && desc.dn_code != CODE_GGUF_RAW) {
++                v /= static_cast<float>(reinterpret_cast<const half_t*>(desc.body)[j]);
++            }
++            act_out[static_cast<size_t>(slot_k) * inter + j] = static_cast<half_t>(v);
++        }
++    }
++}
++
++template <int CODE, int NSB>
++__global__ void __launch_bounds__(256) k_moe_direct_w13_situ_sk_t(
++    const GpuExpertDesc* __restrict__ exps, const int32_t* __restrict__ topk_ids, const half_t* __restrict__ X_f16,
++    half_t* __restrict__ act_out, int B, int top_k, int D, int inter, float beta, float lb, int only_code) {
++    const int slot_k = blockIdx.y;
++    if (slot_k >= B * top_k) return;
++    const int b = slot_k / top_k;
++    const GpuExpertDesc desc = exps[topk_ids[slot_k]];
++    if (!desc.body || desc.gu_code != only_code) return;  // other codes of a mixed layer: their own launch
++    const int tid = threadIdx.x, wave = tid >> 5, lane = tid & 31;
++    const int j = blockIdx.x * 4 + (wave >> 1);
++    const int row = (j << 1) | (wave & 1);
++    constexpr int SBB = sk_sb_bytes(CODE);
++    const half_t* xrow = X_f16 + static_cast<size_t>(b) * D;
++    const uint8_t* wr = desc.body + static_cast<size_t>(inter) * 2 + static_cast<size_t>(row) * NSB * SBB;
++    const int j0 = lane * 8;
++    const int sub = j0 >> 6;
++    float acc = 0.0f;
++#pragma unroll
++    for (int s = 0; s < NSB; ++s) {
++        const uint8_t* blk = wr + s * SBB;
++        const float eff = decode_sk_sub_eff_i8(blk, CODE, sub);
++        const uint4 xv = *reinterpret_cast<const uint4*>(xrow + (s << 8) + j0);
++        const uint4 wv = decode_sk_8_unscaled_f16(blk + 6, CODE, j0);
++        float d = fdot2_f32(wv.x, xv.x, 0.0f);
++        d = fdot2_f32(wv.y, xv.y, d);
++        d = fdot2_f32(wv.z, xv.z, d);
++        d = fdot2_f32(wv.w, xv.w, d);
++        acc = fmaf(d, eff, acc);
++    }
++    const float val = wave32_sum(acc);
++    __shared__ float s_gu[8];
++    if (lane == 0) s_gu[wave] = val;
++    __syncthreads();
++    if (lane == 0 && (wave & 1) == 0) {
++        float v = situ_f32(s_gu[wave], s_gu[wave + 1], beta, lb);
++        if (desc.dn_code != CODE_SF4 && desc.dn_code != CODE_MX8 && desc.dn_code != CODE_GGUF_RAW) {
++            v /= static_cast<float>(reinterpret_cast<const half_t*>(desc.body)[j]);
++        }
++        act_out[static_cast<size_t>(slot_k) * inter + j] = static_cast<half_t>(v);
++    }
++}
++
++template <int R>
++__global__ void __launch_bounds__(256) __attribute__((amdgpu_waves_per_eu(5))) k_moe_direct_w2_sf4_rows(
++    const GpuExpertDesc* __restrict__ exps, const int32_t* __restrict__ topk_ids, const half_t* __restrict__ act_in,
++    float* __restrict__ y_part, int B, int top_k, int D, int inter, int only_code) {
++    const int slot_k = blockIdx.y;
++    if (slot_k >= B * top_k) return;
++    const GpuExpertDesc desc = exps[topk_ids[slot_k]];
++    if (desc.body && desc.dn_code != only_code) return;  // other codes of a mixed layer: their own launch
++    const int tid = threadIdx.x, wave = tid >> 5, lane = tid & 31;
++    const int rbase = blockIdx.x * 8 * R + wave;
++    if (!desc.body) {
++        if (lane == 0) {
++#pragma unroll
++            for (int r = 0; r < R; ++r) y_part[static_cast<size_t>(slot_k) * D + rbase + 8 * r] = 0.0f;
++        }
++        return;
++    }
++    const half_t* arow = act_in + static_cast<size_t>(slot_k) * inter;
++    __shared__ alignas(16) half_t sA[1152];
++    __shared__ uint32_t s_sf4_pair[256];
++    __shared__ float s_sf4_sc[256];
++    {
++        const int i8 = inter >> 3;
++        const uint4* a8 = reinterpret_cast<const uint4*>(arow);
++        uint4* sa8 = reinterpret_cast<uint4*>(sA);
++        for (int i = tid; i < i8; i += 256) sa8[i] = a8[i];
++    }
++    {
++        const hv2 hp = {sf4_e2m1_f16(static_cast<uint32_t>(tid) & 15u), sf4_e2m1_f16(static_cast<uint32_t>(tid) >> 4)};
++        s_sf4_pair[tid] = __builtin_bit_cast(uint32_t, hp);
++        s_sf4_sc[tid] = e4m3fn_to_f32(static_cast<uint8_t>(tid));
++    }
++    __syncthreads();
++    float acc[R];
++#pragma unroll
++    for (int r = 0; r < R; ++r) acc[r] = 0.0f;
++    const float* hdr = reinterpret_cast<const float*>(desc.body);
++    const float outer = hdr[2] / hdr[3];
++    const uint8_t* packed = desc.body + desc.dn_offset;
++    const uint8_t* scales = packed + static_cast<size_t>(D) * (inter >> 1);
++    const int nblk = inter >> 4;
++    for (int blk = lane; blk < nblk; blk += 32) {
++        const uint4 x0 = *reinterpret_cast<const uint4*>(sA + (blk << 4));
++        const uint4 x1 = *reinterpret_cast<const uint4*>(sA + (blk << 4) + 8);
++        uint2 raw[R];
++        uint8_t sb[R];
++#pragma unroll
++        for (int r = 0; r < R; ++r) {
++            const int row = rbase + 8 * r;
++            raw[r] = *reinterpret_cast<const uint2*>(packed + static_cast<size_t>(row) * (inter >> 1) + blk * 8);
++            sb[r] = scales[static_cast<size_t>(row) * (inter >> 4) + blk];
++        }
++#pragma unroll
++        for (int r = 0; r < R; ++r) {
++            const float sc = s_sf4_sc[sb[r]] * outer;
++            float d = fdot2_f32(s_sf4_pair[raw[r].x & 0xFFu], x0.x, 0.0f);
++            d = fdot2_f32(s_sf4_pair[(raw[r].x >> 8) & 0xFFu], x0.y, d);
++            d = fdot2_f32(s_sf4_pair[(raw[r].x >> 16) & 0xFFu], x0.z, d);
++            d = fdot2_f32(s_sf4_pair[(raw[r].x >> 24) & 0xFFu], x0.w, d);
++            d = fdot2_f32(s_sf4_pair[raw[r].y & 0xFFu], x1.x, d);
++            d = fdot2_f32(s_sf4_pair[(raw[r].y >> 8) & 0xFFu], x1.y, d);
++            d = fdot2_f32(s_sf4_pair[(raw[r].y >> 16) & 0xFFu], x1.z, d);
++            d = fdot2_f32(s_sf4_pair[(raw[r].y >> 24) & 0xFFu], x1.w, d);
++            acc[r] = fmaf(d, sc, acc[r]);
++        }
++    }
++#pragma unroll
++    for (int r = 0; r < R; ++r) {
++        const float yk = wave32_sum(acc[r]);
++        if (lane == 0) y_part[static_cast<size_t>(slot_k) * D + rbase + 8 * r] = yk;
++    }
++}
++
++template <int CODE, int R>
++__global__ void __launch_bounds__(256) k_moe_direct_w2_sk_t(
++    const GpuExpertDesc* __restrict__ exps, const int32_t* __restrict__ topk_ids, const half_t* __restrict__ act_in,
++    float* __restrict__ y_part, int B, int top_k, int D, int inter, int only_code) {
++    const int slot_k = blockIdx.y;
++    if (slot_k >= B * top_k) return;
++    const GpuExpertDesc desc = exps[topk_ids[slot_k]];
++    if (desc.body && desc.dn_code != only_code) return;  // other codes of a mixed layer: their own launch
++    const int tid = threadIdx.x, wave = tid >> 5, lane = tid & 31;
++    const int rbase = blockIdx.x * 8 * R + wave;
++    if (!desc.body) {
++        if (lane == 0) {
++#pragma unroll
++            for (int r = 0; r < R; ++r) y_part[static_cast<size_t>(slot_k) * D + rbase + 8 * r] = 0.0f;
++        }
++        return;
++    }
++    const half_t* arow = act_in + static_cast<size_t>(slot_k) * inter;
++    constexpr int SBB = sk_sb_bytes(CODE);
++    const uint8_t* W = desc.body + desc.dn_offset;
++    const int sb_per_pair = (2 * inter) >> 8;
++    const int sub_per_row = inter >> 6;
++    const int sub_lane = lane >> 3;
++    const int l8 = lane & 7;
++    float acc[R];
++#pragma unroll
++    for (int r = 0; r < R; ++r) acc[r] = 0.0f;
++#pragma unroll 5
++    for (int sg0 = 0; sg0 < sub_per_row; sg0 += 4) {
++        const int sg = sg0 + sub_lane;
++        if (sg < sub_per_row) {
++            const uint4 xv = *reinterpret_cast<const uint4*>(arow + (sg << 6) + l8 * 8);
++#pragma unroll
++            for (int r = 0; r < R; ++r) {
++                const int row = rbase + 8 * r;
++                const uint8_t* pr = W + static_cast<size_t>(row >> 1) * sb_per_pair * SBB;
++                const int sub_global = (row & 1) * sub_per_row + sg;
++                const uint8_t* blk = pr + static_cast<size_t>(sub_global >> 2) * SBB;
++                const int g = sub_global & 3;
++                const float eff = decode_sk_sub_eff_i8(blk, CODE, g);
++                const uint4 wv = decode_sk_8_unscaled_f16(blk + 6, CODE, (g << 6) + l8 * 8);
++                float d = fdot2_f32(wv.x, xv.x, 0.0f);
++                d = fdot2_f32(wv.y, xv.y, d);
++                d = fdot2_f32(wv.z, xv.z, d);
++                d = fdot2_f32(wv.w, xv.w, d);
++                acc[r] = fmaf(d, eff, acc[r]);
++            }
++        }
++    }
++#pragma unroll
++    for (int r = 0; r < R; ++r) {
++        const float yk = wave32_sum(acc[r]);
++        if (lane == 0) y_part[static_cast<size_t>(slot_k) * D + rbase + 8 * r] = yk;
++    }
++}
++
++// Host launchers for one code. tuned_moe_codes_ok() says whether every code in a layer mask is covered.
++__host__ __device__ constexpr bool tuned_moe_code(int c) {
++    return c == CODE_SF4 || c == CODE_S3_K || c == CODE_S4_K || c == CODE_S5_K || c == CODE_S6_K;
++}
++inline bool tuned_moe_shape_ok(int D, int inter) {
++    return D == 2304 && inter <= 1152 && (inter % 16) == 0 && ((2 * inter) % 256) == 0;
++}
++inline bool launch_moe_direct_w13_tuned(int gu_code, const GpuExpertDesc* exps, const int32_t* topk_ids,
++                                        const half_t* X_f16, half_t* act_out, int B, int top_k, int D, int inter,
++                                        float beta, float lb, hipStream_t stream) {
++    const dim3 g4((inter + 3) / 4, B * top_k);
++    if (gu_code == CODE_SF4) {
++        if (D > 2304 || (D & 15) != 0 || (inter % 16) != 0) return false;
++        k_moe_direct_w13_situ_sf4_rows<4><<<dim3(inter / 16, B * top_k), 256, 0, stream>>>(
++            exps, topk_ids, X_f16, act_out, B, top_k, D, inter, beta, lb, gu_code);
++        return true;
++    }
++    if (D != 2304 || (inter & 3) != 0) return false;
++    switch (gu_code) {
++        case CODE_S3_K: k_moe_direct_w13_situ_sk_t<CODE_S3_K, 9><<<g4, 256, 0, stream>>>(exps, topk_ids, X_f16, act_out, B, top_k, D, inter, beta, lb, gu_code); return true;
++        case CODE_S4_K: k_moe_direct_w13_situ_sk_t<CODE_S4_K, 9><<<g4, 256, 0, stream>>>(exps, topk_ids, X_f16, act_out, B, top_k, D, inter, beta, lb, gu_code); return true;
++        case CODE_S5_K: k_moe_direct_w13_situ_sk_t<CODE_S5_K, 9><<<g4, 256, 0, stream>>>(exps, topk_ids, X_f16, act_out, B, top_k, D, inter, beta, lb, gu_code); return true;
++        case CODE_S6_K: k_moe_direct_w13_situ_sk_t<CODE_S6_K, 9><<<g4, 256, 0, stream>>>(exps, topk_ids, X_f16, act_out, B, top_k, D, inter, beta, lb, gu_code); return true;
++        default: return false;
++    }
++}
++
++inline bool launch_moe_direct_w2_tuned(int dn_code, const GpuExpertDesc* exps, const int32_t* topk_ids,
++                                       const half_t* act_in, float* y_part, int B, int top_k, int D, int inter,
++                                       hipStream_t stream) {
++    if ((D % 16) != 0) return false;
++    const dim3 g2(D / 16, B * top_k);
++    if (dn_code == CODE_SF4) {
++        if (inter > 1152 || (inter % 16) != 0) return false;
++        k_moe_direct_w2_sf4_rows<2><<<g2, 256, 0, stream>>>(exps, topk_ids, act_in, y_part, B, top_k, D, inter, dn_code);
++        return true;
++    }
++    if (((2 * inter) % 256) != 0) return false;
++    switch (dn_code) {
++        case CODE_S3_K: k_moe_direct_w2_sk_t<CODE_S3_K, 2><<<g2, 256, 0, stream>>>(exps, topk_ids, act_in, y_part, B, top_k, D, inter, dn_code); return true;
++        case CODE_S4_K: k_moe_direct_w2_sk_t<CODE_S4_K, 2><<<g2, 256, 0, stream>>>(exps, topk_ids, act_in, y_part, B, top_k, D, inter, dn_code); return true;
++        case CODE_S5_K: k_moe_direct_w2_sk_t<CODE_S5_K, 2><<<g2, 256, 0, stream>>>(exps, topk_ids, act_in, y_part, B, top_k, D, inter, dn_code); return true;
++        case CODE_S6_K: k_moe_direct_w2_sk_t<CODE_S6_K, 2><<<g2, 256, 0, stream>>>(exps, topk_ids, act_in, y_part, B, top_k, D, inter, dn_code); return true;
++        default: return false;
++    }
++}
++
+ // Stage 2B (Wave-6): Deterministic weighted reduction across top_k=8 partial expert outputs in L2!
+ // Grid: ((D + 255) / 256, B), Block: 256
+ __global__ void __launch_bounds__(256) k_moe_direct_reduce(
