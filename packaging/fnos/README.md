@@ -232,6 +232,7 @@ sudo /var/apps/strata/target/bin/strata --help
 - **gfx906 上的 Inkling-2-Mini（本包移植，上游没有）**：上游的 Inkling 引擎带一个给 RDNA 写的 HIP 后端（`engine/src/inkling2/hip`），所有归约都按 32 线程一组（`__shfl_xor(v, m, 32)`，在 wave64 上也成立），没有 WMMA 的卡走普通路径，hipBLASLt 运行时才加载、没有就不用。主工程的 HIP 只认 RDNA，所以 `gfx906/build-engine.sh` 单独配置 `engine/src/inkling2` 的 CMake（`STRATA_ENABLE_HIP=ON`、`STRATA_HIP_ARCHS=gfx906`），没有改一行源码，第一次就编过。MI50 上实测（2026-11-27，SQ-15，14.3 GB，整个模型在显存里）：`--selfcheck`（SF4 GEMV 对 CPU 结果）通过；`--bench` 512 token 提示词 + 128 token 生成：**生成 46.1 tok/s**，读提示词 84 tok/s（没有 WMMA、没有 hipBLASLt，读提示词慢）。
 - **gfx906 上 Inkling 读提示词用 rocBLAS（cob.7 起，`gfx906/patches/0002-inkling-rocblas.patch`）**：WMMA 是 RDNA3 起才有的指令，MI50 没有；hipBLASLt 没有 gfx906 的内核。但 rocBLAS 有调好的 gfx906 GEMM（主引擎读提示词就用它）。rocprofv3 看读 2048 token 提示词的时间：专家层两个分组内核占 82%（`k_moe_grouped_w13_situ` 57%、`k_moe_grouped_w2` 26%），BF16 稠密层 11%。Inkling 本来有“专家解包成 FP16 再交给 BLAS 做大矩阵乘”的路径，只接 hipBLASLt；补丁给它的 BLAS 封装加了 rocBLAS 后端（`rocblas_gemm_ex`，FP16/BF16 进、FP32 出，和 hipBLASLt 同样的行列映射），非 RDNA 的 AMD 卡自动用，`STRATA_INK_ROCBLAS=0` 关掉；rocBLAS 拒绝的形状记下来，以后直接走原内核。rocBLAS 和它的 gfx906 内核数据放进 Inkling 组件。默认：一批 64 行起专家层走 rocBLAS、64 行起稠密层走 rocBLAS（草稿验证这类小批量照旧走原内核）。MI50 实测（SQ-15，640 token 的中英文真实文本，和 CPU 后端算的 logits 比）：原内核 KLD 0.0044、top-1 97.3%、PPL 6.14；rocBLAS KLD 0.0042、top-1 96.9%、PPL 6.15，同一水平。速度（`--bench`）：2048 token 提示词读入 **80.7 → 313 tok/s（约 3.9 倍）**，256 token 85 → 245 tok/s；专家层门槛 16 / 64 / 256 一样快，1024 不生效（一批最多 512 行）。生成阶段的内核不受影响（32 token 提示词都走原内核时 32.4 对 32.5 tok/s）；长提示词后生成速度有几个百分点的上下，是读提示词的数值细微不同让后面生成的内容和草稿命中率不同。
 - **gfx906 上 Inkling 生成提速（cob.8 起，`gfx906/patches/0003-inkling-moe-decode-gfx906.patch`）**：rocprofv3 看生成阶段（16 token 提示词、生成 512），GPU 一直在忙，时间主要在专家层两个内核：`k_moe_direct_w13_situ` 27%、`k_moe_direct_w2_par` 16%；用硬件计数器量读显存的字节数，它们只跑到 214 / 167 GB/s，而 MI50 实测能读约 800 GB/s。原因是这两个内核把所有量化格式写在一个内核里，用 83 个 VGPR，MI50 每个 SIMD 只能同时跑 3 个 wave，读显存的请求不够多。补丁加了 4 个按格式编译的内核（S3_K/S4_K/S5_K/S6_K 各一份、超块循环全展开，约 40 个 VGPR；SF4 每个 wave 算 4 行 / 2 行），每行的计算和累加顺序与原内核完全相同，所以结果逐位一致。SQ-15 同一层里的专家混用 SF4、S3_K、S4_K、S5_K，引擎按层里出现的每种格式各发一次内核，线程组只算自己格式的专家；层里有别的格式就照旧用原内核。gfx906 上默认开，`STRATA_INK_MOE_TUNED=0` 关掉，启动日志有 “tuned decode MoE kernels on for 24 of 24 layers”。MI50 实测：单个内核（合成数据，一次 8 个专家）w13 快 1.5–2.4 倍、w2 快 1.5–2.7 倍；SQ-15 640 token 真实文本逐个 token 送入（`--dump-ref`，`INK_DUMP_CHUNK=1` 和 `3`）开关前后的 logits 文件逐字节相同，KLD 和 CPU 比 0.004198 不变；`--bench` 生成速度（各测两次，结果一样）：16 token 提示词 **35.0 → 40.9 tok/s（+17%）**，256 token 提示词 **47.8 → 57.2 tok/s（+20%）**，读提示词速度不变。
+- **Inkling 下载走 HF 镜像（cob.9 起，`patches/control/0005-inkling-hf-endpoint.patch`）**：Inkling 的下载地址写在 Control 的 `data/inkling-sources.json` 里，固定是 `huggingface.co`，不像别的模型那样读 `HF_ENDPOINT`。NAS 连不上 huggingface.co（2026-11-27 在应用里装 SQ-20 报 `cannot reach huggingface.co ([SSL: UNEXPECTED_EOF_WHILE_READING] ...)`；在 NAS 上 `curl` huggingface.co 也连不上），而 `hf-mirror.com` 上同一路径的 SQ-20、Vision 和 Unsloth GGUF 都在，大小和固定值一致。补丁让这些 huggingface.co 地址在设置了 `HF_ENDPOINT`（向导里的镜像，默认 `https://hf-mirror.com`）时换成镜像，仓库、固定版本和文件路径不变，所以大小和 SHA-256 照常校验。
 - **没有实测**：CUDA 版 0.2.22 装到 NAS 上的升级、加载和推理（NAS 上暂时没装 CUDA 版）。
 
 ## gfx906 变体（AMD MI50 / MI60 / Radeon VII）
@@ -261,6 +262,7 @@ sudo /var/apps/strata/target/bin/strata --help
 | `patches/control/0001-backend-from-package.patch` | Control 的 `setup.py` | 安装时没指定后端就用 `STRATA_ENGINE_BACKEND`，否则同时有 NVIDIA 卡的机器会默认装成 CUDA |
 | `patches/control/0003-gpu-vendor.patch` | Control | Control 的显卡列表也只留本变体厂商的卡（和宿主的 0001 一样），网页上不再把另一家的卡排在第一（两个变体共用） |
 | `patches/control/0004-shape-engine-installed.patch` | Control | 更新源里没有这台机器的模型形状引擎（如 gfx906 的 Inkling）时，已经装好的照常用（两个变体共用） |
+| `patches/control/0005-inkling-hf-endpoint.patch` | Control | Inkling 的下载地址也走 `HF_ENDPOINT` 镜像（见“Inkling 下载走 HF 镜像”） |
 
 升级到 0.2.22 时去掉的补丁（上游已经做了，或不再需要）：
 
@@ -402,7 +404,7 @@ packaging/fnos/tests/test_gpu_vendor_control.sh # Control 的显卡列表只留�
 build.sh                  构建脚本（VARIANT=cuda|gfx906）
 tools/make_icon.py        两个变体的应用图标（厂商色 + 厂商名）
 gfx906/                   gfx906 引擎的构建：build-engine-docker.sh（宿主侧）、build-engine.sh（容器里）；patches/（引擎源码补丁）
-patches/                  宿主补丁（0001-gpu-vendor、0002-no-online-updates、0003-q36-context-fallback、0004-engine-port-base）；patches/control/ 是 Control 的补丁（0001-backend-from-package、0003-gpu-vendor、0004-shape-engine-installed）
+patches/                  宿主补丁（0001-gpu-vendor、0002-no-online-updates、0003-q36-context-fallback、0004-engine-port-base）；patches/control/ 是 Control 的补丁（0001-backend-from-package、0003-gpu-vendor、0004-shape-engine-installed、0005-inkling-hf-endpoint）
 fnos/                     fpk 骨架（@APPNAME@ 等占位符由 build.sh 替换）
 ├── manifest, config/     应用清单；privilege（应用用户 strata + video/render 组）、resource（共享文件夹、防火墙）
 ├── cmd/                  生命周期脚本（start/stop/status、安装/配置/升级/卸载回调）
