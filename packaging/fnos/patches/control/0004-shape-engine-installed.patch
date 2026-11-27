@@ -1,0 +1,14 @@
+--- a/strata_control/shape_engine.py
++++ b/strata_control/shape_engine.py
+@@ -449,6 +449,11 @@
+         emit(str(exc) if getattr(exc, "refused_why", None) else WORDS["fetch_failed"].format(model=name, why=str(exc).rstrip(".")))
+         return None
+     if result["status"] == "none-for-this-pc":
++        if have:                                                  # fnOS package: an engine installed on this PC (the package brings it, e.g. a gfx906 build the feed does not carry) runs as it is
++            try:
++                return find(shape, components, full=False, title=title).exe
++            except ec.EngineMissing:
++                pass
+         emit(result["note"])
+         return None
+     if result.get("changed") or not quiet_when_current:

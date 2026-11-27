@@ -158,6 +158,28 @@ if [ "${1:-}" != exec ] && [ -d "${STRATA_ENGINE_BUNDLE_DIR}" ]; then   # (只�
     done
 fi
 
+# 随包带的模型形状引擎（Inkling-2-Mini 的 strata-inkling，build.sh 放在 shape-bundle/<形状>/<包文件夹>/）：装到 Control 找它的地方
+# <components>/shapes/<形状>/engine/<包文件夹>/。没有，或清单（engine-component.json）不一样时才复制；复制好后删掉安装目录里的那份
+# （和宿主处理主引擎包一样，省得占两份空间；删不掉就留着）。终端命令（exec）不动。
+if [ "${1:-}" != exec ] && [ -d "${APPDEST}/shape-bundle" ]; then
+    for b in "${APPDEST}"/shape-bundle/*/*/; do
+        b="${b%/}"; [ -f "${b}/engine-component.json" ] || continue
+        shape="$(basename "$(dirname "${b}")")"; n="$(basename "${b}")"
+        inst="${STRATA_COMPONENTS_DIR}/shapes/${shape}/engine/${n}"
+        if [ -f "${inst}/engine-component.json" ] && cmp -s "${b}/engine-component.json" "${inst}/engine-component.json"; then
+            rm -rf "${b}" 2>/dev/null || true
+            continue
+        fi
+        rm -rf "${inst}" "${inst}.partial"; mkdir -p "$(dirname "${inst}")"
+        if cp -a "${b}" "${inst}.partial" && mv "${inst}.partial" "${inst}"; then
+            log "bundled ${shape} engine ${n}: installed in ${inst}"
+            rm -rf "${b}" 2>/dev/null || true
+        else
+            rm -rf "${inst}.partial"; log "WARNING: the bundled ${shape} engine ${n} could not be installed in ${inst}"
+        fi
+    done
+fi
+
 if [ "${1:-}" = "exec" ]; then
     shift
     exec "$@"

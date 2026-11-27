@@ -29,6 +29,9 @@ UPSTREAM_TAG="${UPSTREAM_TAG:-v0.2.22}"
 CONTROL_ASSET="${CONTROL_ASSET:-strata-control-0.1.69-linux-x86_64.tar.gz}"
 ENGINE_ASSET="${ENGINE_ASSET:-strata-engine-0.1.69-linux-x86_64-cuda-cuda13.tar.gz}"
 # 上游从 0.2.14 起不再支持 DeepSeek V4.1（docs/DEEPSEEK41.md），本包也不再带它的引擎。
+# Inkling-2-Mini 的引擎（strata-inkling）是单独的组件，上游让 Strata 第一次选这个模型时从更新源下载；本包不在线更新程序，
+# 所以随包带着：CUDA 版用上游的包，gfx906 版用 gfx906/build-engine.sh 编的（INKLING_COMPONENT 指向它，没有就不带）。
+INKLING_ASSET="${INKLING_ASSET:-strata-inkling-0.1.69-linux-x86_64-cuda-cuda13.tar.gz}"
 NODE_VERSION="${NODE_VERSION:-24.12.0}"
 # nodejs.org 的 SHASUMS256.txt 里 v24.12.0 linux-x64 的值（和 apps/desktop/scripts/fetch-node.sh 记录的一致）。
 NODE_SHA256="${NODE_SHA256:-6159227e0af7d7c3c6bb2fa900452b04a6cb8841a702a79acc613209d70b04d0}"
@@ -89,6 +92,9 @@ if [ "${VARIANT}" = cuda ]; then
     ENGINE_SHA="$(sum_of "${ENGINE_ASSET}")"
     [ -n "${ENGINE_SHA}" ] || die "${ENGINE_ASSET} is not listed in SHA256SUMS.txt of ${UPSTREAM_TAG}"
     fetch "${RELEASE_URL}/${ENGINE_ASSET}" "${CACHE}/${ENGINE_ASSET}" "${ENGINE_SHA}"
+    INKLING_SHA="$(sum_of "${INKLING_ASSET}")"
+    [ -n "${INKLING_SHA}" ] || die "${INKLING_ASSET} is not listed in SHA256SUMS.txt of ${UPSTREAM_TAG}"
+    fetch "${RELEASE_URL}/${INKLING_ASSET}" "${CACHE}/${INKLING_ASSET}" "${INKLING_SHA}"
 fi
 NODE_TGZ="node-v${NODE_VERSION}-linux-x64.tar.gz"
 fetch "https://nodejs.org/dist/v${NODE_VERSION}/${NODE_TGZ}" "${CACHE}/${NODE_TGZ}" "${NODE_SHA256}"
@@ -144,6 +150,32 @@ else
     "${PY}" -I "${REPO}/tools/packaging/package_engine.py" --verify "${ENGINE_DIR}" >/dev/null || die "the gfx906 engine component fails its own hash check"
 fi
 [ -f "${ENGINE_DIR}/strata" ] || die "engine package has no strata binary"
+
+# ---- 模型形状的引擎（Inkling-2-Mini）------------------------------------------------
+# 放在 shape-bundle/<形状>/<包文件夹>/，launch.sh 启动时装到 <components>/shapes/<形状>/engine/<包文件夹>/（Control 在那里找）。
+# 文件夹名和 Control 的 updater.folder_name 一样：<版本>-<平台>-<后端>[-<变体>]。
+SHAPES="${APP}/shape-bundle"
+if [ "${VARIANT}" = cuda ]; then
+    log "Inkling-2-Mini engine (upstream release)"
+    ITMP="${WORK_DIR}/stage/inkling"; rm -rf "${ITMP}"; mkdir -p "${ITMP}"
+    tar -xzf "${CACHE}/${INKLING_ASSET}" -C "${ITMP}"
+    IVER="$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "${ITMP}/engine-component.json" | head -1)"
+    mkdir -p "${SHAPES}/inkling2"
+    mv "${ITMP}" "${SHAPES}/inkling2/${IVER}-linux-x86_64-cuda-cuda13"
+elif [ -n "${INKLING_COMPONENT:-}" ]; then
+    INKLING_COMPONENT="$(cd "${INKLING_COMPONENT}" && pwd)"
+    log "Inkling-2-Mini engine (${INKLING_COMPONENT})"
+    grep -q '"id": *"strata-inkling"' "${INKLING_COMPONENT}/engine-component.json" && grep -q '"gfx906"' "${INKLING_COMPONENT}/engine-component.json" \
+        || die "${INKLING_COMPONENT} is not a gfx906 strata-inkling component"
+    mkdir -p "${SHAPES}/inkling2"
+    cp -a "${INKLING_COMPONENT}" "${SHAPES}/inkling2/$(basename "${INKLING_COMPONENT}")"
+else
+    log "NOTE: no INKLING_COMPONENT: this package carries no Inkling-2-Mini engine"
+fi
+for d in "${SHAPES}"/*/*/; do
+    [ -d "${d}" ] || continue
+    "${PY}" -I "${REPO}/tools/packaging/package_engine.py" --verify "${d%/}" >/dev/null || die "the bundled shape engine ${d} fails its own hash check"
+done
 
 # ---- 宿主（Node）和界面 -------------------------------------------------------------
 log "App Host + UI from ${UPSTREAM_TAG}"

@@ -228,6 +228,8 @@ sudo /var/apps/strata/target/bin/strata --help
 
   **MI50 上请用 MTP**（和 11-16 的结论一样）。比 0.2.13 时 IQ3_XXS + MTP 的 45–47 tok/s 慢，但模型不同（IQ3_S 大 8 GB，MI50 放不下的专家更多），没有同模型同一天的对比，说不清是不是新版变慢。
 - **NAS 上的清理（2026-11-27）**：DeepSeek 在 0.2.22 里不能用了，共享模型库里的 DeepSeek（ISTA-DAS-Coder 68 GB、两套共用的 `deepseek-v4.1-flash-shared` 112 GB、pack）删掉，库从约 313 GB 降到 133 GB（剩 Qwen3.8 IQ3_S、IQ3_XXS，读图、MTP、DFlash2 文件）。两个应用自己共享文件夹里的旧文件也清掉了：gfx906 的 `models/`（7.3 GB 读图模块和 MTP 草稿，44 个文件逐个比过和共享库里的完全相同）、CUDA 的 `models/`（860 MB，已删的 Qwen3.6 剩下的读图模块和分词器）。
+- **Inkling-2-Mini（cob.6 起）**：它用单独的引擎组件 `strata-inkling`，上游让 Strata 第一次选这个模型时从更新源下载，而且只发 NVIDIA 的包；本包不在线更新程序，在应用里装 Inkling 就报 “The update feed has no engine for Inkling-2-Mini for this computer”。现在随包带着：CUDA 版带上游的 `strata-inkling-0.1.69-linux-x86_64-cuda-cuda13`（包从 743 MB 变成 1.18 GB），gfx906 版带本包编的（见 gfx906 一节，包从 316 MB 变成 414 MB）。`build.sh` 放在 `shape-bundle/inkling2/<包>/`，`launch.sh` 启动时装到 `<components>/shapes/inkling2/engine/<包>/`（Control 在那里找），装好后删掉随包的那份。`patches/control/0004-shape-engine-installed.patch`：更新源里没有这台机器能用的包时，已经装好的引擎照常用（上游这时直接报错，即使本地装了一份）。
+- **gfx906 上的 Inkling-2-Mini（本包移植，上游没有）**：上游的 Inkling 引擎带一个给 RDNA 写的 HIP 后端（`engine/src/inkling2/hip`），所有归约都按 32 线程一组（`__shfl_xor(v, m, 32)`，在 wave64 上也成立），没有 WMMA 的卡走普通路径，hipBLASLt 运行时才加载、没有就不用。主工程的 HIP 只认 RDNA，所以 `gfx906/build-engine.sh` 单独配置 `engine/src/inkling2` 的 CMake（`STRATA_ENABLE_HIP=ON`、`STRATA_HIP_ARCHS=gfx906`），没有改一行源码，第一次就编过。MI50 上实测（2026-11-27，SQ-15，14.3 GB，整个模型在显存里）：`--selfcheck`（SF4 GEMV 对 CPU 结果）通过；`--bench` 512 token 提示词 + 128 token 生成：**生成 46.1 tok/s**，读提示词 84 tok/s（没有 WMMA、没有 hipBLASLt，读提示词慢）。答案对不对要在应用里聊了才知道（下一步）。
 - **没有实测**：CUDA 版 0.2.22 装到 NAS 上的升级、加载和推理（NAS 上暂时没装 CUDA 版）。
 
 ## gfx906 变体（AMD MI50 / MI60 / Radeon VII）
@@ -254,6 +256,7 @@ sudo /var/apps/strata/target/bin/strata --help
 | `patches/0004-engine-port-base.patch` | 宿主 | 引擎端口从 `STRATA_FPK_ENGINE_PORT_BASE` 起找（CUDA 18500，gfx906 18600），两个应用同时加载不再抢同一个端口；设置里填了“模型服务端口”时以它为准（两个变体共用） |
 | `patches/control/0001-backend-from-package.patch` | Control 的 `setup.py` | 安装时没指定后端就用 `STRATA_ENGINE_BACKEND`，否则同时有 NVIDIA 卡的机器会默认装成 CUDA |
 | `patches/control/0003-gpu-vendor.patch` | Control | Control 的显卡列表也只留本变体厂商的卡（和宿主的 0001 一样），网页上不再把另一家的卡排在第一（两个变体共用） |
+| `patches/control/0004-shape-engine-installed.patch` | Control | 更新源里没有这台机器的模型形状引擎（如 gfx906 的 Inkling）时，已经装好的照常用（两个变体共用） |
 
 升级到 0.2.22 时去掉的补丁（上游已经做了，或不再需要）：
 
@@ -371,7 +374,8 @@ BUILD_NUMBER=2 packaging/fnos/build.sh
 APT_MIRROR=http://mirrors.ustc.edu.cn PIP_MIRROR=https://mirrors.cloud.tencent.com/pypi/simple \
     packaging/fnos/gfx906/build-engine-docker.sh /path/to/work
 # 再打 fpk：dist/strata-gfx906_<版本>_amd64.fpk
-VARIANT=gfx906 ENGINE_COMPONENT=/path/to/work/out/components/engine/0.1.69-linux-x86_64-hip-gfx906 packaging/fnos/build.sh
+VARIANT=gfx906 ENGINE_COMPONENT=/path/to/work/out/components/engine/0.1.69-linux-x86_64-hip-gfx906 \
+    INKLING_COMPONENT=/path/to/work/out/components/shapes/inkling2/engine/0.1.69-linux-x86_64-hip-gfx906 packaging/fnos/build.sh
 ```
 
 `build.sh` 需要 Node 24.12+、python3、curl、`fnpack`（`~/.local/bin/fnpack` 或 `FNPACK=`）、网络，每个变体的工作目录约 3 GB（`packaging/fnos/build/<变体>/`，下载缓存共用 `packaging/fnos/build/cache/`）。版本号形如 `0.2.22-cob.1`（上游 `0.2.22` + 本地小版本，符合 fork 规则）。换上游版本时同时改 `UPSTREAM_TAG`、`CONTROL_ASSET`、`ENGINE_ASSET`、`fnos/manifest` 的 `version`，以及 `gfx906/build-engine-docker.sh` 的 `ENGINE_COMMIT`、`PKGVER`（引擎组件的 `build_id` 就是源码提交）；校验值从该 release 的 `SHA256SUMS.txt` 自动取。补丁打不上时构建直接失败，按新代码重做。
@@ -394,7 +398,7 @@ packaging/fnos/tests/test_gpu_vendor_control.sh # Control 的显卡列表只留�
 build.sh                  构建脚本（VARIANT=cuda|gfx906）
 tools/make_icon.py        两个变体的应用图标（厂商色 + 厂商名）
 gfx906/                   gfx906 引擎的构建：build-engine-docker.sh（宿主侧）、build-engine.sh（容器里）；patches/（引擎源码补丁）
-patches/                  宿主补丁（0001-gpu-vendor、0002-no-online-updates、0003-q36-context-fallback、0004-engine-port-base）；patches/control/ 是 Control 的补丁（0001-backend-from-package、0003-gpu-vendor）
+patches/                  宿主补丁（0001-gpu-vendor、0002-no-online-updates、0003-q36-context-fallback、0004-engine-port-base）；patches/control/ 是 Control 的补丁（0001-backend-from-package、0003-gpu-vendor、0004-shape-engine-installed）
 fnos/                     fpk 骨架（@APPNAME@ 等占位符由 build.sh 替换）
 ├── manifest, config/     应用清单；privilege（应用用户 strata + video/render 组）、resource（共享文件夹、防火墙）
 ├── cmd/                  生命周期脚本（start/stop/status、安装/配置/升级/卸载回调）

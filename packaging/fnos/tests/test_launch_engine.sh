@@ -2,6 +2,7 @@
 # 不需要 GPU / 飞牛：检查 launch.sh 里和引擎组件有关的两段：
 #  ① 升级 fpk 时包里的引擎组件和已装的同名组件清单不同：删掉已装的那份（宿主再按新包装）；相同、别的版本、终端命令（exec）都不动
 #  ② 0.2.13 的包留下的东西：悬空的 llama.cpp 链接、本包放的 DeepSeek 引擎（engine-dsv41/）删掉；别的不动
+#  ③ 随包带的模型形状引擎（shape-bundle/inkling2/<包>/）装到 components/shapes/inkling2/engine/<包>/，装好后删掉随包的那份；已装的同一份不重装
 # 用法： packaging/fnos/tests/test_launch_engine.sh
 set -eu
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -37,5 +38,19 @@ ok "old DeepSeek engine folder: removed" $([ ! -e "${T}/i/engine-dsv41" ] && ech
 ok "other folders: kept" $([ -d "${T}/i/keep" ] && echo 0 || echo 1)
 mkdir -p "${T}/real"; ln -s "${T}/real" "${T}/i/third_party/llama.cpp"; old
 ok "a llama.cpp link that still points somewhere: kept" $([ -L "${T}/i/third_party/llama.cpp" ] && echo 0 || echo 1)
+
+SHP="$(awk '/^if \[ "\$\{1:-\}" != exec \] && \[ -d "\$\{APPDEST\}\/shape-bundle" \]; then/{f=1} f{print} f&&/^fi$/{exit}' "${L}")"
+[ -n "${SHP}" ] || { echo "FAIL the shape-bundle block was not found"; exit 1; }
+shp() { APPDEST="${T}/app" STRATA_COMPONENTS_DIR="${T}/c" bash -c "log(){ :; }; set -- $1; ${SHP}"; }
+P=0.1.69-linux-x86_64-hip-gfx906
+rm -rf "${T}/app" "${T}/c"; mkdir -p "${T}/app/shape-bundle/inkling2/${P}"; echo m1 > "${T}/app/shape-bundle/inkling2/${P}/engine-component.json"; echo x > "${T}/app/shape-bundle/inkling2/${P}/strata-inkling"
+shp ""
+ok "shape engine installed in components/shapes/inkling2/engine" $([ -f "${T}/c/shapes/inkling2/engine/${P}/strata-inkling" ] && echo 0 || echo 1)
+ok "the bundled copy is removed after install" $([ ! -e "${T}/app/shape-bundle/inkling2/${P}" ] && echo 0 || echo 1)
+mkdir -p "${T}/app/shape-bundle/inkling2/${P}"; echo m2 > "${T}/app/shape-bundle/inkling2/${P}/engine-component.json"; echo y > "${T}/app/shape-bundle/inkling2/${P}/strata-inkling"
+shp "exec"
+ok "terminal command (exec): nothing installed" $([ "$(cat "${T}/c/shapes/inkling2/engine/${P}/strata-inkling")" = x ] && echo 0 || echo 1)
+shp ""
+ok "a different bundled manifest replaces the installed copy" $([ "$(cat "${T}/c/shapes/inkling2/engine/${P}/strata-inkling")" = y ] && echo 0 || echo 1)
 
 [ "${fails}" = 0 ] && echo "all passed" || { echo "${fails} failed"; exit 1; }

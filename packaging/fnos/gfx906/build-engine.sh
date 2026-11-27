@@ -150,3 +150,40 @@ for d in "${OUT}"/components/engine/*/; do
     "${PY}" tools/packaging/binary_deps.py "$d" | tail -5
 done
 log "done: $(ls -d "${OUT}"/components/engine/*/)"
+
+# Inkling-2-Mini 的引擎（strata-inkling）：上游只发 NVIDIA 的包。它自带一个给 AMD RDNA 写的 HIP 后端（engine/src/inkling2/hip），
+# 归约都按 32 线程一组（__shfl_xor(v, m, 32)），没有 WMMA 的卡走普通路径，hipBLASLt 运行时才加载、没有就不用，所以按 gfx906 编它。
+# 主工程的 HIP 只认 wave32 的 RDNA（cmake/hip_backend.cmake），所以单独配置 inkling2 的 CMake（它支持单独构建）。
+# 打成单独的组件 strata-inkling（out/components/shapes/inkling2/engine/<版本>-linux-x86_64-hip-gfx906/）。INKLING=0 跳过。
+if [ "${INKLING:-1}" = 1 ]; then
+    log "Inkling-2-Mini engine (strata-inkling, its HIP backend for ${ARCH})"
+    cmake -G Ninja -S engine/src/inkling2 -B "${OUT}/bi" -DCMAKE_BUILD_TYPE=Release -DSTRATA_ENABLE_HIP=ON -DSTRATA_ENABLE_CUDA=OFF \
+        -DSTRATA_HIP_ARCHS="${ARCH}" -DSTRATA_ROCM_PATH="${HP}" -DSTRATA_ROCM_BITCODE_PATH="${HP}/lib/llvm/amdgcn/bitcode" \
+        -DCMAKE_HIP_COMPILER="${HP}/llvm/bin/clang++" -DCMAKE_HIP_COMPILER_ROCM_ROOT="${HP}" "-DCMAKE_PREFIX_PATH=${HP};${LIBW}${SYSDEPS}" \
+        -DSTRATA_BUILD_TESTS=OFF -DSTRATA_PORTABLE=ON \
+        -DCMAKE_C_COMPILER="${HP}/llvm/bin/clang" -DCMAKE_CXX_COMPILER="${HP}/llvm/bin/clang++" \
+        "-DCMAKE_EXE_LINKER_FLAGS=-Wl,-rpath,'\$ORIGIN' -Wl,--enable-new-dtags -L${HP}/lib" > "${OUT}/cfg-inkling.log" 2>&1 \
+        || { tail -40 "${OUT}/cfg-inkling.log"; exit 1; }
+    nice -n 10 cmake --build "${OUT}/bi" --target strata-inkling -j "${JOBS}" -- -k 0 > "${OUT}/build-inkling.log" 2>&1 \
+        || { grep -a "^FAILED" "${OUT}/build-inkling.log"; grep -a " error: " "${OUT}/build-inkling.log" | sort | uniq | head -60; exit 1; }
+    [ -x "${OUT}/bi/strata-inkling" ] || { echo "no strata-inkling binary" >&2; exit 1; }
+    ISTAGE="${OUT}/istage"; rm -rf "${ISTAGE}"; mkdir -p "${ISTAGE}"
+    cat > "${ISTAGE}/BUILD.json" <<EOJ
+{"version": "${PKGVER}", "shape": "inkling2", "source": "fnos-gfx906 ${COMMIT}", "variant": "gfx906", "archs": ["${ARCH}"], "portable": true, "rocm": "${ROCM_VERSION} (TheRock gfx906)"}
+EOJ
+    "${PY}" tools/packaging/collect_libs.py --binary "${OUT}/bi/strata-inkling" --search "${LIBW}/lib" --search "${HP}/lib" --search "${CORE}/lib" --search "${HP}/lib/llvm/lib" \
+        ${SYSDEPS:+--search "${HP}/lib/rocm_sysdeps/lib"} --also 'libamd_comgr.so*' --also 'libhiprtc*.so*' --out "${ISTAGE}" >> "${OUT}/collect-inkling.log" 2>&1 \
+        || { tail -40 "${OUT}/collect-inkling.log"; exit 1; }
+    cp "${OUT}/bi/strata-inkling" "${ISTAGE}/"
+    for f in "${ISTAGE}"/*.so "${ISTAGE}"/*.so.*; do [ -f "$f" ] && [ ! -L "$f" ] && patchelf --set-rpath '$ORIGIN' "$f"; done
+    IOUT="${OUT}/components/shapes/inkling2/engine"; mkdir -p "${IOUT}"
+    "${PY}" tools/packaging/package_engine.py --src "${ISTAGE}" --backend hip --version "${PKGVER}" --out "${IOUT}" --arch "${ARCH}" \
+        --variant gfx906 --platform linux-x86_64 --shape inkling2 --entrypoint strata-inkling --build-id "${COMMIT:0:12}+rocm${ROCM_VERSION}" --tree \
+        --notes "Inkling-2-Mini engine for AMD gfx906 (MI50 / MI60 / Radeon VII), fnOS package: upstream's HIP backend built for gfx906, ROCm ${ROCM_VERSION} from TheRock" \
+        > "${OUT}/package-inkling.log" 2>&1 || { tail -40 "${OUT}/package-inkling.log"; exit 1; }
+    for d in "${IOUT}"/*/; do
+        "${PY}" tools/packaging/package_engine.py --verify "$d"
+        "${PY}" tools/packaging/binary_deps.py "$d" | tail -5
+    done
+    log "done: $(ls -d "${IOUT}"/*/)"
+fi
