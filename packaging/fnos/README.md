@@ -143,7 +143,8 @@ sudo /var/apps/strata/target/bin/strata --help
   - **Control 列出机器里所有的卡**：上游的 Control 报告所有显卡，另标 `engine_vendor`，模型计划只算引擎那一家的卡；但网页里“本机”之类的卡片按这个列表显示，两个应用都把 RTX 3060 排在第一。`patches/control/0003-gpu-vendor.patch` 让 Control 和宿主一样按 `STRATA_FPK_GPU_VENDOR` 只留本变体的卡：CUDA 版只有 RTX 3060，gfx906 版只有 MI50（NAS 上核对过两边的 `/api/native` 和 `/api/hardware`）。
 - **小显存卡的上下文：自动降档**（`patches/0003-q36-context-fallback.patch`，`STRATA_FPK_CONTEXT_FALLBACK=1`）。Qwen3.6 引擎把整个上下文（fp32 的 K/V）放在显存里，没有放到内存的选项（大内存用来放专家：64K 时 256 个专家全在内存里），所以上游“所有卡默认 128K”在 12 GB 卡上起不来。补丁让它在引擎日志说显存不够时把上下文减半重试（最低 16K），成功的值写回模型配置，下次直接从这里起；用户在模型设置里自己选过的上下文不改；只是“同时 2 个请求”放不下（单个放得下）时交给上游的“一次一个请求”处理，不降上下文。
   RTX 3060 12 GB 实测：128K ❌，96K ❌（放完上下文只剩 216 MiB，专家缓冲区要 1256 MiB），**64K ✅（约 29.7 tok/s）**，32K ✅（约 36 tok/s）。连续三次加载：第 1 次 128K → 自动 64K 并记住，第 2、3 次直接 64K。
-- **卸载必须在飞牛网页里做**（`appcenter-cli uninstall` 会拒绝）；`appcenter-cli install-fpk` 对已安装的同名应用会直接跳过，**升级也要在网页里做**。所以“升级路径”和“卸载向导”**没有实测**。
+- **卸载必须在飞牛网页里做**（`appcenter-cli uninstall` 会拒绝）；`appcenter-cli install-fpk` 对已安装的同名应用会直接跳过，**升级也要在网页里做**。
+- **在飞牛网页里升级（手动安装同一个应用的新包）走的是安装向导**（2026-11-27 实测两次：日志里有安装向导才写的 `access password set`，`upgrade_callback` 没有改设置），应用数据（模型配置、聊天记录）都保留，但设置按安装向导重新写一遍。cob.3 及以前，安装向导的“模型存放位置”默认“本应用的共享文件夹”、HTTPS 默认“关闭”，升级一次就把授权目录的设置改回去了，模型库看不到。cob.4 起这两项默认“保持上次的设置”（第一次安装时等于原来的默认值），`tests/test_settings.sh` 覆盖。
 - **设置向导显示的不是当前值**：飞牛的设置页只显示向导里写的默认值。所以设置里每一项默认都是“保持不变”或留空，只改动过的项（`tests/test_settings.sh`）。之前没有这一条时，在设置里加授权目录顺手保存，就把已开启的 API Key 删掉了。
 - **安装失败 `10234 … acl_get_file failed`**：飞牛安装时以 root 遍历应用目录，悬空 / 绝对 / 指到应用目录外的符号链接会让它失败。`build.sh` 在打包前检查这三类链接，有就直接报错。
 - 第一次 `appcenter-cli start` 返回过一次 `Failed to launch app. error code 10500`，但应用中心日志里这次启动是 `success`，应用也确实起来了，之后的 start / stop 都正常；原因没查清。
@@ -215,7 +216,7 @@ sudo /var/apps/strata/target/bin/strata --help
 - **打包**：宿主源码从 `app/host` 取（上游 0.2.16 改了目录），不再取 llama.cpp（Control 自带 `strata-gguf-py`）。
 - **gfx906 引擎**：在 NAS 上用 `gfx906/build-engine-docker.sh` 编，pip 和 Python 缓存都在的情况下从启动容器到打好组件约 5 分钟（引擎本身约 2 分钟）。第一次编时碰到两处要改：Inkling-2 的 CMake 找 nvcc（构建时关掉 Inkling），兼容层少三个 P2P 映射（`gfx906/patches/0001-hip-compat-p2p-attributes.patch`）。在 NAS 上直接运行：`strata --version` 输出 `strata 0.1.69`，`--families` 是 `qwen4exp`。
 - 产物：`dist/strata_0.2.22-cob.1_amd64.fpk`（710 MB，0.2.13 时是 1.3 GB，少了 DeepSeek 引擎）、`dist/strata-gfx906_0.2.22-cob.1_amd64.fpk`（302 MB）。
-- **网页里点什么都报 “Reload the Strata page and try again.”**（cob.2 及以前，cob.3 修好）：0.2.22 的宿主（上游 #7130）每次启动生成一个令牌，只放进“本站打开”的网页里（浏览器标的 `Sec-Fetch-Site` 是 `none` / `same-origin`），页面的改动请求都要带它。从飞牛桌面点图标打开时，网页和飞牛桌面是同一个 IP 的不同端口，浏览器标成 `same-site`（http 跳 https 时是 `cross-site`），宿主就不给令牌，页面上每个操作都被拒（403）。在 NAS 上直接请求宿主核对过：`none` / `same-origin` 时页面里有令牌，`same-site` / `cross-site` 时没有。认证代理现在把顶层打开网页（`navigate` + `document`）的 `same-site` / `cross-site` 改成 `none` 再转给宿主（这一步已经过了代理的用户名密码）；被别的网页用 iframe 嵌入的不改，宿主的 `frame-ancestors 'self'` 照样挡住；`/api`、`/v1` 不改。`tests/test_proxy.sh` 加了 6 项。cob.2 上的临时办法：在浏览器地址栏直接输入网址打开，不从飞牛桌面点。
+- **网页里点什么都报 “Reload the Strata page and try again.”**（cob.2 及以前，cob.3 修好）：0.2.22 的宿主（上游 #7130）每次启动生成一个令牌，只放进“本站打开”的网页里（浏览器标的 `Sec-Fetch-Site` 是 `none` / `same-origin`），页面的改动请求都要带它。从飞牛桌面点图标打开时，网页和飞牛桌面是同一个 IP 的不同端口，浏览器标成 `same-site`（http 跳 https 时是 `cross-site`），宿主就不给令牌，页面上每个操作都被拒（403）。在 NAS 上直接请求宿主核对过：`none` / `same-origin` 时页面里有令牌，`same-site` / `cross-site` 时没有。认证代理现在把顶层打开网页（`navigate` + `document`）的 `same-site` / `cross-site` 改成 `none` 再转给宿主（这一步已经过了代理的用户名密码）；被别的网页用 iframe 嵌入的不改，宿主的 `frame-ancestors 'self'` 照样挡住；`/api`、`/v1` 不改。`tests/test_proxy.sh` 加了 6 项。cob.2 上的临时办法：在浏览器地址栏直接输入网址打开，不从飞牛桌面点。装上 cob.3 后在 NAS 上核对：用装好的代理另起一个实例（临时账号），模拟从飞牛桌面打开（`same-site`），网页里拿到 64 位的令牌，带它的 `POST /api` 返回 200；不带令牌是 403 “Reload the Strata page and try again.”。
 - **gfx906 上的实测（2026-11-27，cob.2，MI50，Qwen3.8 IQ3_S，128K，不读图）**：安装不下载（校验 55 GB 约 13 分钟，第二个分片和 IQ3_XXS 共用），加载约 6 分钟，引擎端口 18600。新版 Control 默认给它配 DFlash2；两种草稿模型的同一组题（同 11-19 CUDA 版 IQ3_S 的题）：
 
   | 测试 | DFlash2（默认） | MTP |
@@ -376,7 +377,7 @@ VARIANT=gfx906 ENGINE_COMPONENT=/path/to/work/out/components/engine/0.1.69-linux
 
 ```bash
 packaging/fnos/tests/test_proxy.sh             # 认证代理（用户名密码、/v1 的 API Key（Strata 自己的）、转发、打开网页时的令牌、流式、WebSocket、HTTPS），42 项
-packaging/fnos/tests/test_settings.sh          # 安装 / 设置向导的处理（“保持不变”），8 项
+packaging/fnos/tests/test_settings.sh          # 安装 / 设置向导的处理（“保持不变”；在飞牛网页里重装 / 升级时沿用模型目录和 HTTPS），11 项
 packaging/fnos/tests/test_context_fallback.sh  # Qwen3.6 上下文自动降档的判断，11 项
 packaging/fnos/tests/test_models_dir.sh        # 模型目录的选择（授权目录；gfx906 版授权 Model/Strata 本身），12 项
 packaging/fnos/tests/test_port_base.sh         # 两个应用的引擎端口段，设置里的端口优先，5 项

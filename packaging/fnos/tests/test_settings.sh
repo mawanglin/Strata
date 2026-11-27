@@ -32,5 +32,26 @@ check "username change without a password: refused" '! run wizard_username=root'
 run wizard_username=root wizard_password=another-123
 check "username change with a password: ok"       '[ "$(get STRATA_FPK_USER)" = root ] && grep -q "\"user\": \"root\"" "$T/var/home/.auth.json"'
 check "a bad port is refused"                     '! run wizard_port=80'
+# 在飞牛网页里重装 / 升级（同一个应用再装一次）：飞牛走安装向导和 install_callback，不是 upgrade_callback；
+# 安装向导的“模型存放位置”“HTTPS”默认“保持上次的设置”，不再把它们改回默认值（2026-11-27 两次升级都把授权目录改回了本应用的共享文件夹）
+run wizard_models=shared wizard_https=on
+run wizard_port=48000 wizard_username=root wizard_password=reinstall-1 wizard_source=hf-mirror wizard_models=keep wizard_https=keep
+check "reinstall from the fnOS page: model folder and HTTPS kept" '[ "$(get STRATA_FPK_MODELS)" = shared ] && [ "$(get STRATA_FPK_HTTPS)" = on ]'
+rm -f "$S" "$T/var/home/.auth.json"
+run wizard_port=47831 wizard_username=admin wizard_password=first-123 wizard_source=hf-mirror wizard_models=keep wizard_https=keep
+check "first install with keep: the defaults (own, off)"         '[ "$(get STRATA_FPK_MODELS)" = own ] && [ "$(get STRATA_FPK_HTTPS)" = off ]'
+keepdef="$(python3 - "${HERE}/../fnos/wizard/install" <<'PY'
+import json, sys
+def walk(x):
+    if isinstance(x, dict):
+        if x.get("field") in ("wizard_models", "wizard_https"): yield x
+        for v in x.values(): yield from walk(v)
+    elif isinstance(x, list):
+        for v in x: yield from walk(v)
+f = list(walk(json.load(open(sys.argv[1]))))
+print("yes" if len(f) == 2 and all(x["initValue"] == "keep" and any(o["value"] == "keep" for o in x["options"]) for x in f) else "no")
+PY
+)"
+check "install wizard: model folder and HTTPS default to keep"   '[ "${keepdef}" = yes ]'
 
 echo; [ "$fails" = 0 ] && echo "all passed" || echo "$fails failed"; exit "$fails"

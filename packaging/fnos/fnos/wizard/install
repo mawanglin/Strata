@@ -111,8 +111,12 @@
                 "type": "radio",
                 "field": "wizard_models",
                 "label": "模型存放位置",
-                "initValue": "own",
+                "initValue": "keep",
                 "options": [
+                    {
+                        "label": "保持上次的设置（在飞牛网页里重装或升级时沿用；第一次安装等于“本应用的共享文件夹”）",
+                        "value": "keep"
+                    },
                     {
                         "label": "本应用的共享文件夹「@SHARE@」",
                         "value": "own"
@@ -136,8 +140,12 @@
                 "type": "radio",
                 "field": "wizard_https",
                 "label": "HTTPS",
-                "initValue": "off",
+                "initValue": "keep",
                 "options": [
+                    {
+                        "label": "保持上次的设置（在飞牛网页里重装或升级时沿用；第一次安装等于“关闭”）",
+                        "value": "keep"
+                    },
                     {
                         "label": "关闭：只用 HTTP",
                         "value": "off"
