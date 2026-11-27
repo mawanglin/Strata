@@ -40,6 +40,19 @@ check "reinstall from the fnOS page: model folder and HTTPS kept" '[ "$(get STRA
 rm -f "$S" "$T/var/home/.auth.json"
 run wizard_port=47831 wizard_username=admin wizard_password=first-123 wizard_source=hf-mirror wizard_models=keep wizard_https=keep
 check "first install with keep: the defaults (own, off)"         '[ "$(get STRATA_FPK_MODELS)" = own ] && [ "$(get STRATA_FPK_HTTPS)" = off ]'
+# 飞牛“更新安装”：不显示向导，把第一次安装的答案（这里是 own / off / 旧密码）原样再交给 install_callback：现有设置和密码都不动
+run wizard_models=shared wizard_https=on wizard_password=changed-later
+before="$(cat "$S")"; before_auth="$(cat "$T/var/home/.auth.json")"
+inst() { ( export TRIM_APPDEST="$T/app" TRIM_PKGVAR="$T/var"; for kv in "$@"; do export "$kv"; done
+      . "${HERE}/../fnos/cmd/common"; apply_install_settings ) >/dev/null 2>&1; }
+inst wizard_port=47831 wizard_username=admin wizard_password=first-123 wizard_source=hf-mirror wizard_models=own wizard_https=off
+check "update install (replayed first answers): settings unchanged" '[ "$(cat "$S")" = "${before}" ]'
+check "update install: the password changed later is kept"         '[ "$(cat "$T/var/home/.auth.json")" = "${before_auth}" ]'
+rm -f "$S" "$T/var/home/.auth.json"
+inst wizard_port=47831 wizard_username=admin wizard_password=first-123 wizard_source=hf-mirror wizard_models=shared wizard_https=on
+check "first install through install_callback: the wizard is applied" '[ "$(get STRATA_FPK_MODELS)" = shared ] && [ "$(get STRATA_FPK_HTTPS)" = on ] && [ -s "$T/var/home/.auth.json" ]'
+grep -q "^apply_install_settings$" "${HERE}/../fnos/cmd/install_callback"; ic=$?
+check "install_callback uses apply_install_settings"               '[ "${ic}" = 0 ]'
 keepdef="$(python3 - "${HERE}/../fnos/wizard/install" <<'PY'
 import json, sys
 def walk(x):

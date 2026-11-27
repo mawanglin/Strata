@@ -11,5 +11,5 @@ fix_owner "${TRIM_PKGVAR}"
 ( exec_as_app_user "${TRIM_APPDEST}/control/python/bin/python3" -I -c 'import numpy, jinja2' ) >> "${LOG_FILE}" 2>&1 \
     || fail "内置的 Python 无法运行，详见 ${LOG_FILE}"
 
-apply_wizard_settings
+apply_install_settings
 exit 0

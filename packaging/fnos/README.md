@@ -144,7 +144,7 @@ sudo /var/apps/strata/target/bin/strata --help
 - **小显存卡的上下文：自动降档**（`patches/0003-q36-context-fallback.patch`，`STRATA_FPK_CONTEXT_FALLBACK=1`）。Qwen3.6 引擎把整个上下文（fp32 的 K/V）放在显存里，没有放到内存的选项（大内存用来放专家：64K 时 256 个专家全在内存里），所以上游“所有卡默认 128K”在 12 GB 卡上起不来。补丁让它在引擎日志说显存不够时把上下文减半重试（最低 16K），成功的值写回模型配置，下次直接从这里起；用户在模型设置里自己选过的上下文不改；只是“同时 2 个请求”放不下（单个放得下）时交给上游的“一次一个请求”处理，不降上下文。
   RTX 3060 12 GB 实测：128K ❌，96K ❌（放完上下文只剩 216 MiB，专家缓冲区要 1256 MiB），**64K ✅（约 29.7 tok/s）**，32K ✅（约 36 tok/s）。连续三次加载：第 1 次 128K → 自动 64K 并记住，第 2、3 次直接 64K。
 - **卸载必须在飞牛网页里做**（`appcenter-cli uninstall` 会拒绝）；`appcenter-cli install-fpk` 对已安装的同名应用会直接跳过，**升级也要在网页里做**。
-- **在飞牛网页里升级（手动安装同一个应用的新包）走的是安装向导**（2026-11-27 实测两次：日志里有安装向导才写的 `access password set`，`upgrade_callback` 没有改设置），应用数据（模型配置、聊天记录）都保留，但设置按安装向导重新写一遍。cob.3 及以前，安装向导的“模型存放位置”默认“本应用的共享文件夹”、HTTPS 默认“关闭”，升级一次就把授权目录的设置改回去了，模型库看不到。cob.4 起这两项默认“保持上次的设置”（第一次安装时等于原来的默认值），`tests/test_settings.sh` 覆盖。
+- **在飞牛网页里“更新安装”会重放第一次安装的向导答案**（2026-11-27 实测三次）：不显示向导，应用数据（模型配置、聊天记录）都保留，但飞牛把第一次安装时填的答案（端口、用户名、密码、模型存放位置、HTTPS）原样再交给 `install_callback`（日志里有只有向导才写的 `access password set`），`upgrade_callback` 不改设置。cob.4 及以前，这份答案会覆盖现有设置：每次更新都把“授权目录”改回“本应用的共享文件夹”（模型库看不到），在“设置”里改过的密码也会回到首次安装的。cob.4 把安装向导这两项默认改成“保持上次的设置”，没用（答案是重放的，不是向导的默认值）。**cob.5 起**：已经有设置文件和密码文件时，`install_callback` 什么设置都不改（日志：`update / reinstall: the current settings and password are kept`），更新以后要改设置用应用的“设置”页；第一次安装照常按向导写。`tests/test_settings.sh` 覆盖。
 - **设置向导显示的不是当前值**：飞牛的设置页只显示向导里写的默认值。所以设置里每一项默认都是“保持不变”或留空，只改动过的项（`tests/test_settings.sh`）。之前没有这一条时，在设置里加授权目录顺手保存，就把已开启的 API Key 删掉了。
 - **安装失败 `10234 … acl_get_file failed`**：飞牛安装时以 root 遍历应用目录，悬空 / 绝对 / 指到应用目录外的符号链接会让它失败。`build.sh` 在打包前检查这三类链接，有就直接报错。
 - 第一次 `appcenter-cli start` 返回过一次 `Failed to launch app. error code 10500`，但应用中心日志里这次启动是 `success`，应用也确实起来了，之后的 start / stop 都正常；原因没查清。
@@ -377,7 +377,7 @@ VARIANT=gfx906 ENGINE_COMPONENT=/path/to/work/out/components/engine/0.1.69-linux
 
 ```bash
 packaging/fnos/tests/test_proxy.sh             # 认证代理（用户名密码、/v1 的 API Key（Strata 自己的）、转发、打开网页时的令牌、流式、WebSocket、HTTPS），42 项
-packaging/fnos/tests/test_settings.sh          # 安装 / 设置向导的处理（“保持不变”；在飞牛网页里重装 / 升级时沿用模型目录和 HTTPS），11 项
+packaging/fnos/tests/test_settings.sh          # 安装 / 设置向导的处理（“保持不变”；更新安装时不用重放的向导答案覆盖现有设置和密码），15 项
 packaging/fnos/tests/test_context_fallback.sh  # Qwen3.6 上下文自动降档的判断，11 项
 packaging/fnos/tests/test_models_dir.sh        # 模型目录的选择（授权目录；gfx906 版授权 Model/Strata 本身），12 项
 packaging/fnos/tests/test_port_base.sh         # 两个应用的引擎端口段，设置里的端口优先，5 项

@@ -66,6 +66,18 @@ fix_owner() {
     fi
 }
 
+# 安装回调用：第一次安装按安装向导写设置；已经有设置文件和密码文件时（在飞牛网页里“更新安装”或保留数据重装）什么都不改。
+# 飞牛“更新安装”不显示向导，却把第一次安装时填的向导答案（端口、用户名、密码、模型存放位置、HTTPS）原样再交给 install_callback
+# （2026-11-27 实测三次：每次都把“授权目录”改回“本应用的共享文件夹”，并重设了首次安装时的密码），所以不能用它覆盖现有设置。
+# 更新以后要改设置，用应用的“设置”页（config_callback）。
+apply_install_settings() {
+    if [ -s "${SETTINGS_FILE}" ] && [ -s "${AUTH_FILE}" ]; then
+        log_msg "update / reinstall: the current settings and password are kept (the install wizard's answers are the first install's; change settings in the app's Settings page)"
+        return 0
+    fi
+    apply_wizard_settings
+}
+
 # 校验向导的值并保存；输入了密码就存起来（bin/set-password.mjs）。
 # 网页端口没有飞牛登录保护，所以访问密码是必须的。
 # 设置向导（wizard/config）显示的不是当前值：每项都有“保持不变”（keep，或留空），这时沿用 settings.env 里的当前值，
