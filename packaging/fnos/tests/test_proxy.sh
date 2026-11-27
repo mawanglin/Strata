@@ -17,7 +17,7 @@ import http from 'node:http';
 const s = http.createServer((q, r) => {
   if (q.url === '/stream') { r.writeHead(200, {'content-type': 'text/event-stream'}); let n = 0; const t = setInterval(() => { r.write('data: ' + (++n) + '\n\n'); if (n === 3) { clearInterval(t); r.end(); } }, 100); return; }
   if (q.url === '/redir') { r.writeHead(302, {location: 'http://127.0.0.1:${UP}/landed'}); return r.end(); }
-  let body = ''; q.on('data', d => body += d); q.on('end', () => { r.writeHead(200, {'content-type': 'application/json'}); r.end(JSON.stringify({host: q.headers.host, origin: q.headers.origin ?? null, auth: q.headers.authorization ?? null, method: q.method, body})); });
+  let body = ''; q.on('data', d => body += d); q.on('end', () => { r.writeHead(200, {'content-type': 'application/json'}); r.end(JSON.stringify({host: q.headers.host, origin: q.headers.origin ?? null, auth: q.headers.authorization ?? null, site: q.headers['sec-fetch-site'] ?? null, method: q.method, body})); });
 });
 s.on('upgrade', (q, sock) => { sock.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\nHELLO-WS'); sock.end(); });
 s.listen(${UP}, '127.0.0.1');
@@ -40,6 +40,13 @@ check "Host is rewritten to the upstream" 'echo "${R}" | grep -q "\"host\":\"127
 check "Origin is rewritten"               'echo "${R}" | grep -q "\"origin\":\"http://127.0.0.1:${UP}\""'
 check "Authorization is not forwarded"    'echo "${R}" | grep -q "\"auth\":null"'
 check "request body is forwarded"         'echo "${R}" | grep -q "\"body\":\"x=1\""'
+nav() { curl -s -u admin:s3cret-pass -H "Sec-Fetch-Site: $1" -H "Sec-Fetch-Mode: $2" -H "Sec-Fetch-Dest: $3" "http://127.0.0.1:${PX}$4"; }
+check "page opened from the fnOS desktop (same-site navigate) -> none" 'nav same-site navigate document / | grep -q "\"site\":\"none\""'
+check "page opened cross-site (http -> https) -> none"                 'nav cross-site navigate document /chat | grep -q "\"site\":\"none\""'
+check "same-origin navigate: unchanged"                                'nav same-origin navigate document / | grep -q "\"site\":\"same-origin\""'
+check "framed by another page (dest iframe): unchanged"                'nav same-site navigate iframe / | grep -q "\"site\":\"same-site\""'
+check "a fetch to /api (not a navigation): unchanged"                  'nav same-site cors empty /api/x | grep -q "\"site\":\"same-site\""'
+check "a navigation to /api: unchanged"                                'nav same-site navigate document /api/x | grep -q "\"site\":\"same-site\""'
 # ---- /v1 的 API Key：只有 Strata 自己的那一个（state.json 的 serving.apiKey，网页“API 服务 → API 密钥”）---------------
 K=sk-strata-host-secret-0123
 check "no Strata key yet: a key on /v1 is refused (never open)" '[ "$(curl -s -o "${T}/w" -w "%{http_code}" -H "Authorization: Bearer ${K}" http://127.0.0.1:${PX}/v1/models)" = 401 ] && grep -q "No API key is set in Strata" "${T}/w"'

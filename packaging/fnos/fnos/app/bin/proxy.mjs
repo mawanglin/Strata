@@ -118,6 +118,12 @@ function upstreamHeaders(req) {
   // 宿主会核对 Origin / Referer 与自己的地址是否一致：改成它自己的。
   if (h.origin) h.origin = upstreamOrigin;
   if (h.referer) { try { const u = new URL(h.referer); h.referer = upstreamOrigin + u.pathname + u.search; } catch { delete h.referer; } }
+  // 宿主（0.2.22 起，上游 #7130）只在“本站打开”的网页里放这次启动的令牌，页面之后的改动请求都要带它；浏览器把从飞牛桌面
+  // （同一个 IP 的另一个端口）点开、或 http 跳 https 的打开标成 same-site / cross-site，宿主就不给令牌，页面上每个操作都报
+  // “Reload the Strata page and try again.”。这里已经过了本代理的用户名密码认证：顶层打开网页（navigate + document）当作
+  // 用户自己打开（none）。被别的网页用 iframe 嵌入的打开（dest 是 iframe）不改，宿主的 frame-ancestors 'self' 照样挡住。
+  if (h['sec-fetch-mode'] === 'navigate' && h['sec-fetch-dest'] === 'document' && !isApiPath(req.url ?? '') && !String(req.url ?? '').startsWith('/api/')
+      && (h['sec-fetch-site'] === 'same-site' || h['sec-fetch-site'] === 'cross-site')) h['sec-fetch-site'] = 'none';
   return h;
 }
 const startingPage = 'Strata 正在启动或重启，请几秒后刷新页面。\nStrata is starting, refresh in a few seconds.\n';

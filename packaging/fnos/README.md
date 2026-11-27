@@ -215,7 +215,18 @@ sudo /var/apps/strata/target/bin/strata --help
 - **打包**：宿主源码从 `app/host` 取（上游 0.2.16 改了目录），不再取 llama.cpp（Control 自带 `strata-gguf-py`）。
 - **gfx906 引擎**：在 NAS 上用 `gfx906/build-engine-docker.sh` 编，pip 和 Python 缓存都在的情况下从启动容器到打好组件约 5 分钟（引擎本身约 2 分钟）。第一次编时碰到两处要改：Inkling-2 的 CMake 找 nvcc（构建时关掉 Inkling），兼容层少三个 P2P 映射（`gfx906/patches/0001-hip-compat-p2p-attributes.patch`）。在 NAS 上直接运行：`strata --version` 输出 `strata 0.1.69`，`--families` 是 `qwen4exp`。
 - 产物：`dist/strata_0.2.22-cob.1_amd64.fpk`（710 MB，0.2.13 时是 1.3 GB，少了 DeepSeek 引擎）、`dist/strata-gfx906_0.2.22-cob.1_amd64.fpk`（302 MB）。
-- **没有实测**：0.2.22 的包装到 NAS 上的升级、加载和推理（下一步做）。
+- **网页里点什么都报 “Reload the Strata page and try again.”**（cob.2 及以前，cob.3 修好）：0.2.22 的宿主（上游 #7130）每次启动生成一个令牌，只放进“本站打开”的网页里（浏览器标的 `Sec-Fetch-Site` 是 `none` / `same-origin`），页面的改动请求都要带它。从飞牛桌面点图标打开时，网页和飞牛桌面是同一个 IP 的不同端口，浏览器标成 `same-site`（http 跳 https 时是 `cross-site`），宿主就不给令牌，页面上每个操作都被拒（403）。在 NAS 上直接请求宿主核对过：`none` / `same-origin` 时页面里有令牌，`same-site` / `cross-site` 时没有。认证代理现在把顶层打开网页（`navigate` + `document`）的 `same-site` / `cross-site` 改成 `none` 再转给宿主（这一步已经过了代理的用户名密码）；被别的网页用 iframe 嵌入的不改，宿主的 `frame-ancestors 'self'` 照样挡住；`/api`、`/v1` 不改。`tests/test_proxy.sh` 加了 6 项。cob.2 上的临时办法：在浏览器地址栏直接输入网址打开，不从飞牛桌面点。
+- **gfx906 上的实测（2026-11-27，cob.2，MI50，Qwen3.8 IQ3_S，128K，不读图）**：安装不下载（校验 55 GB 约 13 分钟，第二个分片和 IQ3_XXS 共用），加载约 6 分钟，引擎端口 18600。新版 Control 默认给它配 DFlash2；两种草稿模型的同一组题（同 11-19 CUDA 版 IQ3_S 的题）：
+
+  | 测试 | DFlash2（默认） | MTP |
+  |---|---|---|
+  | 写 `is_prime` | 正确，20.9 tok/s；再问一次 36.5 | 正确，28.6；再问一次 31.9 |
+  | 鸡兔同笼 | 正确，24.6 | 正确，32.5 |
+  | 长文（约 1000 token，不思考） | 12.3 tok/s | 16.3 tok/s |
+  | 7974 token 长提示词 | 读入 31 秒（约 260 tok/s） | 22 秒（约 370 tok/s） |
+
+  **MI50 上请用 MTP**（和 11-16 的结论一样）。比 0.2.13 时 IQ3_XXS + MTP 的 45–47 tok/s 慢，但模型不同（IQ3_S 大 8 GB，MI50 放不下的专家更多），没有同模型同一天的对比，说不清是不是新版变慢。
+- **没有实测**：CUDA 版 0.2.22 装到 NAS 上的升级、加载和推理（NAS 上暂时没装 CUDA 版）。
 
 ## gfx906 变体（AMD MI50 / MI60 / Radeon VII）
 
@@ -364,7 +375,7 @@ VARIANT=gfx906 ENGINE_COMPONENT=/path/to/work/out/components/engine/0.1.69-linux
 `build.sh` 需要 Node 24.12+、python3、curl、`fnpack`（`~/.local/bin/fnpack` 或 `FNPACK=`）、网络，每个变体的工作目录约 3 GB（`packaging/fnos/build/<变体>/`，下载缓存共用 `packaging/fnos/build/cache/`）。版本号形如 `0.2.22-cob.1`（上游 `0.2.22` + 本地小版本，符合 fork 规则）。换上游版本时同时改 `UPSTREAM_TAG`、`CONTROL_ASSET`、`ENGINE_ASSET`、`fnos/manifest` 的 `version`，以及 `gfx906/build-engine-docker.sh` 的 `ENGINE_COMMIT`、`PKGVER`（引擎组件的 `build_id` 就是源码提交）；校验值从该 release 的 `SHA256SUMS.txt` 自动取。补丁打不上时构建直接失败，按新代码重做。
 
 ```bash
-packaging/fnos/tests/test_proxy.sh             # 认证代理（用户名密码、/v1 的 API Key（Strata 自己的）、转发、流式、WebSocket、HTTPS），36 项
+packaging/fnos/tests/test_proxy.sh             # 认证代理（用户名密码、/v1 的 API Key（Strata 自己的）、转发、打开网页时的令牌、流式、WebSocket、HTTPS），42 项
 packaging/fnos/tests/test_settings.sh          # 安装 / 设置向导的处理（“保持不变”），8 项
 packaging/fnos/tests/test_context_fallback.sh  # Qwen3.6 上下文自动降档的判断，11 项
 packaging/fnos/tests/test_models_dir.sh        # 模型目录的选择（授权目录；gfx906 版授权 Model/Strata 本身），12 项
