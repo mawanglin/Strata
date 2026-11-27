@@ -227,6 +227,7 @@ sudo /var/apps/strata/target/bin/strata --help
   | 7974 token 长提示词 | 读入 31 秒（约 260 tok/s） | 22 秒（约 370 tok/s） |
 
   **MI50 上请用 MTP**（和 11-16 的结论一样）。比 0.2.13 时 IQ3_XXS + MTP 的 45–47 tok/s 慢，但模型不同（IQ3_S 大 8 GB，MI50 放不下的专家更多），没有同模型同一天的对比，说不清是不是新版变慢。
+- **NAS 上的清理（2026-11-27）**：DeepSeek 在 0.2.22 里不能用了，共享模型库里的 DeepSeek（ISTA-DAS-Coder 68 GB、两套共用的 `deepseek-v4.1-flash-shared` 112 GB、pack）删掉，库从约 313 GB 降到 133 GB（剩 Qwen3.8 IQ3_S、IQ3_XXS，读图、MTP、DFlash2 文件）。两个应用自己共享文件夹里的旧文件也清掉了：gfx906 的 `models/`（7.3 GB 读图模块和 MTP 草稿，44 个文件逐个比过和共享库里的完全相同）、CUDA 的 `models/`（860 MB，已删的 Qwen3.6 剩下的读图模块和分词器）。
 - **没有实测**：CUDA 版 0.2.22 装到 NAS 上的升级、加载和推理（NAS 上暂时没装 CUDA 版）。
 
 ## gfx906 变体（AMD MI50 / MI60 / Radeon VII）
