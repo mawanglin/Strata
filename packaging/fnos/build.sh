@@ -15,9 +15,9 @@
 # gfx906 版连 ROCm 运行库和 rocBLAS 内核都在引擎组件里，只需要内核的 amdgpu 驱动。
 #
 # 环境变量：
-#   UPSTREAM_TAG   上游 release 标签（默认 v0.2.13）；界面源码取这个标签的 apps/host
+#   UPSTREAM_TAG   上游 release 标签（默认 v0.2.22）；界面源码取这个标签的 app/host
 #   CONTROL_ASSET / ENGINE_ASSET / NODE_VERSION  见下面的默认值，换版本时连同校验值一起改
-#   BUILD_NUMBER   版本号里的本地小版本（默认 1，形如 0.2.13-cob.1）
+#   BUILD_NUMBER   版本号里的本地小版本（默认 1，形如 0.2.22-cob.1）
 #   VARIANT        cuda（默认）| gfx906
 #   ENGINE_COMPONENT  gfx906 必填：编好的引擎组件目录
 #   WORK_DIR       工作目录（默认 packaging/fnos/build/<变体>/）；下载缓存在 packaging/fnos/build/cache/（CACHE_DIR）
@@ -25,13 +25,10 @@
 set -euo pipefail
 
 UPSTREAM_REPO="${UPSTREAM_REPO:-Niko1221/Strata}"
-UPSTREAM_TAG="${UPSTREAM_TAG:-v0.2.13}"
-CONTROL_ASSET="${CONTROL_ASSET:-strata-control-0.1.59.1-linux-x86_64.tar.gz}"
-ENGINE_ASSET="${ENGINE_ASSET:-strata-engine-0.1.59-linux-x86_64-cuda-cuda13.tar.gz}"
-# DeepSeek V4.1 的引擎：CUDA 版是上游单独的组件，原样放进包里，启动时放到
-# <install>/engine-dsv41/，用户选 DeepSeek 时 Strata 自己核对上游签名后安装，不用联网下载。gfx906 版的 strata-dsv41 是本包自己编的，
-# 在 gfx906 引擎组件里（gfx906/build-engine.sh），launch.sh 用 STRATA_DSV41_EXE 指给 Strata。
-DSV41_ASSET="${DSV41_ASSET:-strata-dsv41-0.1.59-linux-x86_64-cuda-cuda13.tar.gz}"
+UPSTREAM_TAG="${UPSTREAM_TAG:-v0.2.22}"
+CONTROL_ASSET="${CONTROL_ASSET:-strata-control-0.1.69-linux-x86_64.tar.gz}"
+ENGINE_ASSET="${ENGINE_ASSET:-strata-engine-0.1.69-linux-x86_64-cuda-cuda13.tar.gz}"
+# 上游从 0.2.14 起不再支持 DeepSeek V4.1（docs/DEEPSEEK41.md），本包也不再带它的引擎。
 NODE_VERSION="${NODE_VERSION:-24.12.0}"
 # nodejs.org 的 SHASUMS256.txt 里 v24.12.0 linux-x64 的值（和 apps/desktop/scripts/fetch-node.sh 记录的一致）。
 NODE_SHA256="${NODE_SHA256:-6159227e0af7d7c3c6bb2fa900452b04a6cb8841a702a79acc613209d70b04d0}"
@@ -92,9 +89,6 @@ if [ "${VARIANT}" = cuda ]; then
     ENGINE_SHA="$(sum_of "${ENGINE_ASSET}")"
     [ -n "${ENGINE_SHA}" ] || die "${ENGINE_ASSET} is not listed in SHA256SUMS.txt of ${UPSTREAM_TAG}"
     fetch "${RELEASE_URL}/${ENGINE_ASSET}" "${CACHE}/${ENGINE_ASSET}" "${ENGINE_SHA}"
-    DSV41_SHA="$(sum_of "${DSV41_ASSET}")"
-    [ -n "${DSV41_SHA}" ] || die "${DSV41_ASSET} is not listed in SHA256SUMS.txt of ${UPSTREAM_TAG}"
-    fetch "${RELEASE_URL}/${DSV41_ASSET}" "${CACHE}/${DSV41_ASSET}" "${DSV41_SHA}"
 fi
 NODE_TGZ="node-v${NODE_VERSION}-linux-x64.tar.gz"
 fetch "https://nodejs.org/dist/v${NODE_VERSION}/${NODE_TGZ}" "${CACHE}/${NODE_TGZ}" "${NODE_SHA256}"
@@ -126,15 +120,6 @@ done
 # 预先编译 .pyc（运行时设了 PYTHONDONTWRITEBYTECODE，且安装目录对应用用户只读）。
 "${PY}" -I -m compileall -q "${APP}/control/strata_control" "${APP}/control/serve" "${APP}/control/strata_cli" "${APP}/control/strata.py" >/dev/null 2>&1 || true
 
-# 固定版本的 llama.cpp（模型处理工具要用）：和 Dockerfile 一样取回并只留 gguf-py 与 ggml/CMakeLists.txt。
-log "llama.cpp seed"
-SEED="${APP}/seed"
-( cd "${APP}/control" && STRATA_CONTROL_INSTALL=1 STRATA_INSTALL_DIR="${SEED}" PYTHONNOUSERSITE=1 "${PY}" -I -c "import sys; sys.path.insert(0, '.'); import setup; print(setup.get_llama_cpp())" )
-rm -rf "${SEED}"/third_party/*.zip*
-( cd "${SEED}/third_party/llama.cpp" \
-    && find . -mindepth 1 -maxdepth 1 ! -name gguf-py ! -name ggml ! -name 'LICENSE*' -exec rm -rf {} + \
-    && find ggml -mindepth 1 -depth ! -type d ! -name CMakeLists.txt -delete && find ggml -mindepth 1 -type d -empty -delete )
-du -sh "${SEED}" | sed 's/^/    seed: /'
 
 # ---- 引擎 ------------------------------------------------------------------------
 # 宿主按 <引擎目录>/<包文件夹>/engine-component.json 找；文件夹名和 package_engine.py 的一致。
@@ -156,28 +141,23 @@ else
     ENGINE_DIR="${APP}/engine-bundle/$(basename "${ENGINE_COMPONENT}")"
     mkdir -p "$(dirname "${ENGINE_DIR}")"
     cp -a "${ENGINE_COMPONENT}" "${ENGINE_DIR}"
-    "${PY}" -I "${REPO}/packaging/package_engine.py" --verify "${ENGINE_DIR}" >/dev/null || die "the gfx906 engine component fails its own hash check"
+    "${PY}" -I "${REPO}/tools/packaging/package_engine.py" --verify "${ENGINE_DIR}" >/dev/null || die "the gfx906 engine component fails its own hash check"
 fi
 [ -f "${ENGINE_DIR}/strata" ] || die "engine package has no strata binary"
-if [ "${VARIANT}" = cuda ]; then
-    log "DeepSeek engine package (as released, installed by Strata on first use)"
-    mkdir -p "${APP}/dsv41"
-    cp "${CACHE}/${DSV41_ASSET}" "${APP}/dsv41/"
-fi
 
 # ---- 宿主（Node）和界面 -------------------------------------------------------------
 log "App Host + UI from ${UPSTREAM_TAG}"
 HOSTSRC="${WORK_DIR}/stage/hostsrc"
 mkdir -p "${HOSTSRC}"
-( cd "${REPO}" && git archive "${UPSTREAM_TAG}" apps/host ) | tar -x -C "${HOSTSRC}"
+( cd "${REPO}" && git archive "${UPSTREAM_TAG}" app/host ) | tar -x -C "${HOSTSRC}"
 # 本包的补丁（packaging/fnos/patches）：对上游源码打上才构建；打不上就失败，换上游版本时要重新做补丁。
 for p in "${HERE}"/patches/*.patch; do
     [ -e "${p}" ] || continue
-    ( cd "${HOSTSRC}/apps/host" && patch -p1 --no-backup-if-mismatch < "${p}" ) || die "patch does not apply: $(basename "${p}")"
+    ( cd "${HOSTSRC}/app/host" && patch -p1 --no-backup-if-mismatch < "${p}" ) || die "patch does not apply: $(basename "${p}")"
 done
-( cd "${HOSTSRC}/apps/host" && npm ci --no-audit --no-fund --loglevel=error && npm run build --silent )
+( cd "${HOSTSRC}/app/host" && npm ci --no-audit --no-fund --loglevel=error && npm run build --silent )
 mkdir -p "${APP}/host"
-cp -r "${HOSTSRC}/apps/host/server" "${HOSTSRC}/apps/host/dist" "${HOSTSRC}/apps/host/public" "${HOSTSRC}/apps/host/package.json" "${APP}/host/"
+cp -r "${HOSTSRC}/app/host/server" "${HOSTSRC}/app/host/dist" "${HOSTSRC}/app/host/public" "${HOSTSRC}/app/host/package.json" "${APP}/host/"
 find "${APP}/host/dist" -name '*.map' -delete   # source map 对运行没用，体积不小
 
 # 飞牛安装时以 root 遍历应用目录并读 ACL：悬空的、绝对路径的、指到应用目录外面的符号链接会让安装失败
@@ -192,7 +172,7 @@ log "assembling the fnpack project"
 cp -a "${HERE}/fnos/." "${PKG}/"
 # cp -a 会把 app/ 里的骨架文件合并进已有的 app/，不会覆盖上面放进去的东西
 mkdir -p "${PKG}/app/ui/images"
-ICON_SRC="${REPO}/apps/host/public/icon-512.png"
+ICON_SRC="${HOSTSRC}/app/host/public/icon-512.png"
 # 两个变体的图标不一样：中间那条横杠换成厂商的标志色，下方写厂商名（tools/make_icon.py），飞牛桌面上一眼能分清。
 "${PY}" -I "${HERE}/tools/make_icon.py" "${ICON_SRC}" "${VARIANT}" "${PKG}/ICON.PNG" "${PKG}/ICON_256.PNG" \
     "64:${PKG}/app/ui/images/icon_64.png" "256:${PKG}/app/ui/images/icon_256.png"

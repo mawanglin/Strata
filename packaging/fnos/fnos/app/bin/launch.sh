@@ -121,7 +121,7 @@ export STRATA_PACKAGED=1 STRATA_REAL_ENGINE=1 STRATA_NO_ACQUIRE=1 STRATA_NO_REPA
 # 这个包只带一种引擎：别的厂商的卡（同一台机器上的另一块显卡）不参与硬件识别和模型规划
 # （packaging/fnos/patches/0001-gpu-vendor.patch），Control 也只选这一种后端。
 export STRATA_FPK_GPU_VENDOR STRATA_ENGINE_BACKEND="${STRATA_FPK_ENGINE_BACKEND}"
-# 引擎、Control、DeepSeek 引擎都随 fpk 走，不在线更新（packaging/fnos/patches/0002-no-online-updates.patch）。
+# 引擎、Control 都随 fpk 走，不在线更新（packaging/fnos/patches/0002-no-online-updates.patch）。
 # 模型、读图文件、DFlash2 草稿模型照常下载（它们不是程序）。
 export STRATA_FPK_NO_UPDATES=1
 # Qwen3.6 的上下文（fp32 K/V）整个在显存里：小显存卡默认的 128K 起不来时自动减半重试，成功的值记进模型配置
@@ -130,33 +130,20 @@ export STRATA_FPK_CONTEXT_FALLBACK=1
 # 两个 Strata（CUDA 和 gfx906）在同一台 NAS 上：同时加载模型时两边都探到同一个空闲的引擎端口，后起的那个 EADDRINUSE 失败。
 # 各用各的端口段（packaging/fnos/patches/0004-engine-port-base.patch）：CUDA 18500 起，gfx906 18600 起。
 if [ "${STRATA_FPK_VARIANT}" = gfx906 ]; then export STRATA_FPK_ENGINE_PORT_BASE=18600; else export STRATA_FPK_ENGINE_PORT_BASE=18500; fi
-# gfx906（MI50 / MI60 / Radeon VII）不在上游 Control 的 AMD 支持名单里：本包的 Control 补丁加了这个开关
-# （packaging/fnos/patches/control/0001-gfx906-opt-in-and-backend.patch）。
-[ "${STRATA_FPK_VARIANT}" = gfx906 ] && export STRATA_EXPERIMENTAL_GFX906=1
 export NODE_ENV=production
-mkdir -p "${STRATA_HOME}" "${STRATA_COMPONENTS_DIR}" "${STRATA_INSTALL_DIR}/third_party"
+mkdir -p "${STRATA_HOME}" "${STRATA_COMPONENTS_DIR}" "${STRATA_INSTALL_DIR}"
 
-# 固定版本的 llama.cpp（模型处理工具要用）随包带着，第一次启动不用访问 GitHub。
-if [ -d "${APPDEST}/seed/third_party/llama.cpp" ] && [ ! -e "${STRATA_INSTALL_DIR}/third_party/llama.cpp" ]; then
-    ln -s "${APPDEST}/seed/third_party/llama.cpp" "${STRATA_INSTALL_DIR}/third_party/llama.cpp"
+# 0.2.13 的包留下的东西（升级后用不到了）：指向旧包 seed/ 的 llama.cpp 链接（上游 0.2.16 起不再要 llama.cpp），
+# 本包放的 DeepSeek 引擎（上游 0.2.14 起不再支持 DeepSeek，docs/DEEPSEEK41.md）。模型文件不动：
+# 应用里打开 DeepSeek 模型时，Strata 会说出它的文件夹和大小，由用户自己决定删不删。
+L="${STRATA_INSTALL_DIR}/third_party/llama.cpp"
+if [ -L "${L}" ] && [ ! -e "${L}" ]; then rm -f "${L}" && log "removed the old llama.cpp link of the 0.2.13 package"; fi
+if [ -d "${STRATA_INSTALL_DIR}/engine-dsv41" ]; then
+    rm -rf "${STRATA_INSTALL_DIR}/engine-dsv41" && log "removed the DeepSeek engine the 0.2.13 package placed (DeepSeek is no longer supported)"
 fi
 
-# DeepSeek V4.1 的引擎包（只有 CUDA 版带）：放进 <install>/engine-dsv41/，用户选 DeepSeek 时 Strata 核对签名后自己安装。
-# 已经装好（有 strata-dsv41 的版本目录）或包已经在那里，就什么也不做。
-if [ -d "${APPDEST}/dsv41" ]; then
-    DSV41_DIR="${STRATA_INSTALL_DIR}/engine-dsv41"
-    mkdir -p "${DSV41_DIR}"
-    for pkg in "${APPDEST}"/dsv41/strata-dsv41-*.tar.gz; do
-        [ -f "${pkg}" ] || continue
-        ver="$(basename "${pkg}" .tar.gz)"; ver="${ver#strata-dsv41-}"
-        if [ ! -x "${DSV41_DIR}/${ver}/strata-dsv41" ] && [ ! -f "${DSV41_DIR}/$(basename "${pkg}")" ]; then
-            cp "${pkg}" "${DSV41_DIR}/" && log "DeepSeek engine package placed in ${DSV41_DIR} (installed when a DeepSeek model is chosen)"
-        fi
-    done
-fi
-
-# 升级 fpk 时引擎版本号可能没变、内容变了（比如 gfx906 组件加进了 strata-dsv41）：宿主看到同版本已装就保留旧的
-# （apps/host/server/bundled-engine.mjs）。所以包里带的组件和已装的同名组件清单不一样时，先删掉已装的那份
+# 升级 fpk 时引擎版本号可能没变、内容变了（比如重编了 gfx906 组件）：宿主看到同版本已装就保留旧的
+# （app/host/server/bundled-engine.mjs）。所以包里带的组件和已装的同名组件清单不一样时，先删掉已装的那份
 # （它就是本包上次放进去的副本），宿主启动时按新包重新装。别的版本、用户自己装的引擎不动。
 if [ "${1:-}" != exec ] && [ -d "${STRATA_ENGINE_BUNDLE_DIR}" ]; then   # (只在启动应用时；终端命令 bin/strata 不动)
     for b in "${STRATA_ENGINE_BUNDLE_DIR}"/*/; do
@@ -165,17 +152,6 @@ if [ "${1:-}" != exec ] && [ -d "${STRATA_ENGINE_BUNDLE_DIR}" ]; then   # (只�
         if ! cmp -s "${b}/engine-component.json" "${inst}/engine-component.json"; then
             rm -rf "${inst}" && log "bundled engine ${n} differs from the installed copy: the installed copy was removed, the new one is installed at start"
         fi
-    done
-fi
-
-# gfx906 版：DeepSeek V4.1 引擎是本包自己编的（packaging/fnos/gfx906/patches/0002-dsv41-on-gfx906.patch），和主引擎在同一个引擎组件里、
-# 共用 ROCm 库；没有上游签名，所以用 Control 的 STRATA_DSV41_EXE（“自己编的引擎”）指给它。组件第一次启动时才从 engine-bundle
-# 复制到 components/engine/，所以按组件目录名算出最终位置（文件还没到时 Control 当作“没有 DeepSeek 引擎”）。
-if [ "${STRATA_FPK_VARIANT}" = gfx906 ] && [ -z "${STRATA_DSV41_EXE:-}" ]; then
-    for d in "${STRATA_COMPONENTS_DIR}"/engine/*-hip-gfx906 "${APPDEST}"/engine-bundle/*-hip-gfx906; do
-        [ -d "${d}" ] || continue
-        export STRATA_DSV41_EXE="${STRATA_COMPONENTS_DIR}/engine/$(basename "${d}")/strata-dsv41"
-        break
     done
 fi
 

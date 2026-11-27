@@ -13,9 +13,9 @@
 set -euo pipefail
 WORK="$(mkdir -p "${1:?usage: build-engine-docker.sh <work dir>}" && cd "$1" && pwd)"
 HERE="$(cd "$(dirname "$0")" && pwd)"
-# 上游 v0.2.13 release 里 0.1.59 引擎的源码提交（engine BUILD.json 的 "source": "f-0213-rc 712fec6b4297"）
-ENGINE_COMMIT="${ENGINE_COMMIT:-712fec6b4297}"
-PKGVER="${PKGVER:-0.1.59}"
+# 上游 v0.2.22 release 里 0.1.69 引擎的源码提交（CUDA 引擎组件 engine-component.json 的 "build_id": "a5bfe0369bfb+cuda13.0"）
+ENGINE_COMMIT="${ENGINE_COMMIT:-a5bfe0369bfb}"
+PKGVER="${PKGVER:-0.1.69}"
 IMAGE="${IMAGE:-ubuntu:22.04}"
 SUDO=""; [ "$(id -u)" = 0 ] || docker info >/dev/null 2>&1 || SUDO="sudo"
 
@@ -30,7 +30,7 @@ fi
 printf '%s\n' "${ENGINE_COMMIT:0:9}" > "${WORK}/src/BUILD_ID"
 [ "${HERE}/build-engine.sh" -ef "${WORK}/build-engine.sh" ] || cp "${HERE}/build-engine.sh" "${WORK}/build-engine.sh"
 # 对引擎源码的补丁
-if ! [ "${HERE}/patches" -ef "${WORK}/patches" ]; then rm -rf "${WORK}/patches"; cp -r "${HERE}/patches" "${WORK}/patches"; fi
+if ! [ "${HERE}/patches" -ef "${WORK}/patches" ]; then rm -rf "${WORK}/patches"; mkdir -p "${WORK}/patches"; [ -d "${HERE}/patches" ] && cp -r "${HERE}/patches/." "${WORK}/patches/"; fi
 
 ${SUDO} docker run --rm -v "${WORK}:/work" -e PKGVER="${PKGVER}" -e COMMIT="${ENGINE_COMMIT}" \
     ${ROCM_VERSION:+-e ROCM_VERSION="${ROCM_VERSION}"} ${JOBS:+-e JOBS="${JOBS}"} ${APT_MIRROR:+-e APT_MIRROR="${APT_MIRROR}"} ${PIP_MIRROR:+-e PIP_MIRROR="${PIP_MIRROR}"} \

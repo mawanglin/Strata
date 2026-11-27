@@ -4,12 +4,12 @@
 set -eu
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "${HERE}/../../.." && pwd)"
-TAG="${UPSTREAM_TAG:-v0.2.13}"
+TAG="${UPSTREAM_TAG:-v0.2.22}"
 T="$(mktemp -d)"; trap 'rm -rf "${T}"' EXIT
-git -C "${REPO}" archive "${TAG}" apps/host/server | tar -x -C "${T}"
-for p in "${HERE}"/../patches/*.patch; do (cd "${T}/apps/host" && patch -p1 -s < "${p}"); done
+git -C "${REPO}" archive "${TAG}" app/host/server | tar -x -C "${T}"
+for p in "${HERE}"/../patches/*.patch; do (cd "${T}/app/host" && patch -p1 -s < "${p}"); done
 cat > "${T}/t.mjs" <<JS
-import {q36VramStop, saferStart} from '${T}/apps/host/server/native-resources.mjs';
+import {q36VramStop, saferStart} from '${T}/app/host/server/native-resources.mjs';
 import {writeFileSync} from 'node:fs';
 const L='${T}/q36.log';
 let fails=0; const ok=(n,c)=>{console.log((c?'ok   ':'FAIL ')+n); if(!c)fails++;};
@@ -38,7 +38,7 @@ ok('16K is the floor: no context retry', !r||r.keepContext===undefined);
 delete process.env.STRATA_FPK_CONTEXT_FALLBACK;
 r=saferStart(cfg,{ram_gb:125},{},fail);
 ok('switch off -> upstream behaviour (no keepContext)', !r||r.keepContext===undefined);
-const nc=await import('${T}/apps/host/server/native-control.mjs');
+const nc=await import('${T}/app/host/server/native-control.mjs');
 ok('patched native-control.mjs loads', typeof nc.createNativeControl==='function');
 console.log(fails?fails+' failed':'\nall passed'); process.exit(fails?1:0);
 JS

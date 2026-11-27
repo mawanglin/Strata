@@ -1,6 +1,8 @@
---- a/server/hardware.mjs	2026-11-15 15:59:13.789232107 +0800
-+++ b/server/hardware.mjs	2026-11-15 15:59:14.165245890 +0800
-@@ -195,6 +195,13 @@
+diff --git a/server/hardware.mjs b/server/hardware.mjs
+index d53889e..cb162d0 100644
+--- a/server/hardware.mjs
++++ b/server/hardware.mjs
+@@ -195,6 +195,13 @@ async function detectGpus(platform, totalGb) {
        for(const card of windowsOtherGpus(rows,dx))gpus.push({...card,index:gpus.length,unified:false,backend:'vulkan'});
      }catch{}
    }

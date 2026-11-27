@@ -17,12 +17,12 @@
 
 | | 来源 | 在不在包里 |
 |---|---|---|
-| 网页界面和宿主（Node 服务） | 上游 release 标签 `v0.2.13` 的 `apps/host`，构建时用 `npm ci && vite build` 重新构建 | 在 |
+| 网页界面和宿主（Node 服务） | 上游 release 标签 `v0.2.22` 的 `app/host`，构建时用 `npm ci && vite build` 重新构建 | 在 |
 | Node 24.12.0 | nodejs.org 官方包（核对 SHA-256） | 在 |
-| Python 3.12 + 全部依赖（numpy、jinja2、Pillow …） | 上游 Terminal 包 `strata-control-*`（核对 SHA-256） | 在 |
-| 推理引擎 + CUDA 13 运行库（cudart、cuBLAS、cuBLASLt）+ GPU 图片读取器 | 上游引擎包 `strata-engine-*-cuda-cuda13`（核对 SHA-256） | 在 |
-| DeepSeek V4.1 引擎（`strata-dsv41`，独立组件） | 上游 `strata-dsv41-*-cuda-cuda13`（核对 SHA-256），原样放进包里，启动时放到 `install/engine-dsv41/`，选 DeepSeek 模型时 Strata 核对上游签名后自己安装 | 在 |
-| 固定版本的 llama.cpp（模型处理工具要用） | 构建时按 `setup.py` 固定的提交取回 | 在 |
+| Python 3.12 + 全部依赖（numpy、jinja2、Pillow …）+ 模型处理工具（自带 `strata-gguf-py`） | 上游 Terminal 包 `strata-control-0.1.69`（核对 SHA-256） | 在 |
+| 推理引擎 + CUDA 13 运行库（cudart、cuBLAS、cuBLASLt）+ GPU 图片读取器 | 上游引擎包 `strata-engine-0.1.69-*-cuda-cuda13`（核对 SHA-256） | 在 |
+| DeepSeek V4.1 | **不再支持**：上游从 0.2.14 起去掉了它（`docs/DEEPSEEK41.md`：0.2.13 是最后一个能跑它的版本）。0.2.13-cob.* 的包能跑，见下面的历史记录 | 不在 |
+| Tencent Hy4-Flash、Inkling-2-Mini 的引擎（`strata-hy4`、`strata-inkling`） | 上游的单独组件，本包没带，也没测 | 不在 |
 | 网页端口的认证反向代理 | `app/bin/proxy.mjs`（Node 标准库，无第三方依赖） | 在 |
 | **NVIDIA 驱动的内核模块** | 飞牛应用中心的 `Nvidia-Driver-580` | **不在**：内核模块不可能放进应用包 |
 | **`libcuda.so.1`、`libnvidia-ml.so.1`** | 同上 | **不在**：它们必须和内核模块**同一个版本**，打进包里一旦驱动升级就会对不上。运行时只把这几个库做成符号链接放进应用自己的一个目录（`var/hostlibs`），再加进 `LD_LIBRARY_PATH`，不会把宿主机别的库带进来 |
@@ -120,7 +120,9 @@ sudo /var/apps/strata/target/bin/strata --help
 
 已有的模型放进共享文件夹的 `models/` 即可；用命令行复制的话把属主改成 `strata`。
 
-## 实测结果（2026-11-15，飞牛 fnOS 内核 6.18，i7-12700，125 GB 内存，RTX 3060 12 GB，驱动 580.142）
+## 实测结果（2026-11-15，0.2.13-cob.*，飞牛 fnOS 内核 6.18，i7-12700，125 GB 内存，RTX 3060 12 GB，驱动 580.142）
+
+0.2.22 的复测见下面“[升级到上游 0.2.22](#升级到上游-02222026-11-27)”。
 
 - `appcenter-cli install-fpk` 真实安装成功（向导参数用环境变量文件传入），应用用户 `strata`（在 video、render 组），共享文件夹 `Strata` 自动创建；启动约 1 秒就监听端口，宿主 2 秒内可用。
 - 认证代理：不带密码 / 密码错误返回 401，正确返回界面；`/api/hardware`、`/api/engines`、`/v1/models` 都能通过代理访问。
@@ -130,7 +132,7 @@ sudo /var/apps/strata/target/bin/strata --help
 - 停止：`appcenter-cli stop` 约 6 秒，宿主、代理、Python 服务、引擎进程全部退出，显存从 11369 MiB 回到 0，端口关闭；再 `start` 正常。
 - **API Key**：OpenAI（Bearer）和 Anthropic（`x-api-key`）两种协议的非流式、流式（SSE 事件完整）都通；错 Key / 用 Key 访问网页路径都是 401。**Claude Code 2.1 真实连接**（gfx906 版的 Coder 模型）：一句话任务 63 秒完成，建出的 `sum.py` 运行正确。
 - **图片**：Qwen3.6 带图片重新准备后（补下 `mmproj-F16.gguf`），通过 API 发一张测试图（红圆、蓝方块、数字 742），回答 “A red circle and a blue square are positioned above the number 742.”，25 秒；12 GB 显存下 Strata 用的是 CPU 读图器。
-- **DeepSeek 引擎**：启动时引擎包被放进 `install/engine-dsv41/`；用 Strata 自己的安装函数检查：上游签名有效、每个文件哈希一致，装好后试启动输出 `strata-dsv41 0.1.59 build 712fec6b4`。
+- **DeepSeek 引擎**（0.2.13 版；0.2.22 起不再支持）：启动时引擎包被放进 `install/engine-dsv41/`；用 Strata 自己的安装函数检查：上游签名有效、每个文件哈希一致，装好后试启动输出 `strata-dsv41 0.1.59 build 712fec6b4`。
 
 ## 已知问题和注意事项
 
@@ -143,7 +145,7 @@ sudo /var/apps/strata/target/bin/strata --help
 - **设置向导显示的不是当前值**：飞牛的设置页只显示向导里写的默认值。所以设置里每一项默认都是“保持不变”或留空，只改动过的项（`tests/test_settings.sh`）。之前没有这一条时，在设置里加授权目录顺手保存，就把已开启的 API Key 删掉了。
 - **安装失败 `10234 … acl_get_file failed`**：飞牛安装时以 root 遍历应用目录，悬空 / 绝对 / 指到应用目录外的符号链接会让它失败。`build.sh` 在打包前检查这三类链接，有就直接报错。
 - 第一次 `appcenter-cli start` 返回过一次 `Failed to launch app. error code 10500`，但应用中心日志里这次启动是 `success`，应用也确实起来了，之后的 start / stop 都正常；原因没查清。
-- **不在线更新程序**：引擎、Control、DeepSeek 引擎都随 fpk 走（`launch.sh` 设 `STRATA_FPK_NO_UPDATES=1`，`patches/0002-no-online-updates.patch`）。设置里没有“更新引擎 / 更新 Strata”，“检查更新”返回“请安装更新的 fpk”，更新操作会被拒绝。**模型、读图文件、DFlash2 草稿模型照常下载**（它们是数据，不是程序）。从本地文件安装引擎（离线、手动）仍然可以。实测：关掉后装模型、加载、推理都正常。
+- **不在线更新程序**：引擎、Control 都随 fpk 走（`launch.sh` 设 `STRATA_FPK_NO_UPDATES=1`，`patches/0002-no-online-updates.patch`）。设置里没有“更新引擎 / 更新 Strata”，“检查更新”返回“请安装更新的 fpk”，更新操作会被拒绝。**模型、读图文件、DFlash2 草稿模型照常下载**（它们是数据，不是程序）。从本地文件安装引擎（离线、手动）仍然可以。实测：关掉后装模型、加载、推理都正常。
 - 宿主第一次启动会把 `engine-bundle` 里的引擎复制到应用数据的 `components/`，之后会删掉安装目录里的那份（日志有说明），所以占用的是应用数据里的 1.2 GB。
 - **升级时引擎版本号没变、内容变了**（比如 gfx906 组件加进了 `strata-dsv41`）：上游宿主看到同版本已装就保留旧的。`launch.sh` 在启动时比较包里和已装的同名组件的清单（`engine-component.json`），不一样就删掉已装的那份，宿主再按新包装（日志：`bundled engine ... differs from the installed copy`）。别的版本、用户自己装的引擎不动；终端命令 `bin/strata` 不触发。cob.11 → cob.12 实测：旧组件被换掉，`strata-dsv41` 到位。
 - **图片要在模型准备时开启**：模型当初没开图片就装了的话，之后加载时开图片不会自动补文件（服务端会报 “started without the vision encoder”）。在界面里带图片重新准备一次这个模型即可，只补下读图文件（约 1 GB），不会重下模型本体。
@@ -157,7 +159,7 @@ sudo /var/apps/strata/target/bin/strata --help
   | 4237 token 的长提示词 | 6.1 秒，读入约 **837 tok/s** | 16.7 秒，约 436 tok/s |
 
   3060 的生成速度和 MI50 差不多（都在 35–45 tok/s），读长提示词快一倍左右。
-- **DeepSeek V4.1 能跑，但在机械硬盘池上很慢**。2026-11-15 实测：ISTA-DAS-Coder（190.7 GB，最小的一套），hf-mirror.com 下载加两轮校验 44 分钟，放在共享模型库（8 块 12 TB 机械硬盘的 RAIDZ3，2 块 1 TB NVMe 做 L2ARC 读缓存）；RTX 3060 上 60 秒加载完；写 `is_prime` 两次都正确，第一次 121 秒 / 245 token（约 **2.3 tok/s**），第二次 66 秒 / 204 token（约 **3.2 tok/s**）。上游在 RTX 3060 + NVMe SSD 上是 9–11 tok/s：差在专家要从机械硬盘读。加载期间 NAS 内存用到 97 / 125 GB（可用只剩 27 GB），会挤到别的服务；想认真用 DeepSeek，把模型放到单独的 NVMe 上，用完记得卸载。
+- **DeepSeek V4.1 能跑，但在机械硬盘池上很慢**（0.2.13 版；0.2.22 起上游不再支持 DeepSeek）。2026-11-15 实测：ISTA-DAS-Coder（190.7 GB，最小的一套），hf-mirror.com 下载加两轮校验 44 分钟，放在共享模型库（8 块 12 TB 机械硬盘的 RAIDZ3，2 块 1 TB NVMe 做 L2ARC 读缓存）；RTX 3060 上 60 秒加载完；写 `is_prime` 两次都正确，第一次 121 秒 / 245 token（约 **2.3 tok/s**），第二次 66 秒 / 204 token（约 **3.2 tok/s**）。上游在 RTX 3060 + NVMe SSD 上是 9–11 tok/s：差在专家要从机械硬盘读。加载期间 NAS 内存用到 97 / 125 GB（可用只剩 27 GB），会挤到别的服务；想认真用 DeepSeek，把模型放到单独的 NVMe 上，用完记得卸载。
 - 防火墙服务文件（`.sc`）里写的是默认端口 47831；向导里改了端口又开着防火墙的话，要自己放行。
 - **没有实测**：向导在飞牛网页里的渲染、飞牛桌面图标（`"port": "${wizard_port}"` 的写法照搬了 1Panel / MoonTVPlus）、Cloudflare 隧道（见下面“补测”）。
 - 直连端口是明文 HTTP，只在可信局域网里用。
@@ -201,6 +203,18 @@ sudo /var/apps/strata/target/bin/strata --help
 - 清理后共享库 479 GB → 266 GB：DeepSeek 只留 ISTA-DAS-Coder（加两套共用的 `deepseek-v4.1-flash-shared`，112 GB，里面有 Engram 表，不能删），Qwen3.8 只留 IQ3_S（加读图、MTP、DFlash2 文件）。
 - **内存**：CUDA 版只开 DeepSeek Coder 时 NAS 内存就用到 112 / 125 GB，只开 IQ3_S 时约 86 GB。换模型前先卸载另一个。
 
+## 升级到上游 0.2.22（2026-11-27）
+
+本包从上游 0.2.13（引擎 0.1.59）升到 **0.2.22（引擎、Control 0.1.69）**，版本号 `0.2.22-cob.1`。
+
+- **DeepSeek V4.1 去掉了**：上游从 0.2.14 起不再支持（`docs/DEEPSEEK41.md`），0.2.22 的 release 里也没有 DeepSeek 引擎包。CUDA 版不再带 `strata-dsv41`，gfx906 版不再编本包移植的那份。已经下载的 DeepSeek 模型文件不动：在应用里打开时 Strata 会说出它的文件夹和大小，要不要删由自己决定。升级后第一次启动，`launch.sh` 删掉 0.2.13 的包放进 `install/engine-dsv41/` 的引擎（约 1 GB）和指向旧包的 llama.cpp 链接。
+- **上游新增的模型族**：Tencent Hy4-Flash（`strata-hy4`）、Inkling-2-Mini（`strata-inkling`）用的是单独的引擎组件，本包没带，也没测。
+- **补丁**：上游已经做了的 4 个去掉，其余按新代码重做（见 gfx906 一节的补丁表）。在完整的 v0.2.22 源码上跑上游宿主的测试（`npm test`），打补丁前后都是 2387 项、0 失败（146 项跳过）；本包自己的 8 组测试全部通过。
+- **打包**：宿主源码从 `app/host` 取（上游 0.2.16 改了目录），不再取 llama.cpp（Control 自带 `strata-gguf-py`）。
+- **gfx906 引擎**：在 NAS 上用 `gfx906/build-engine-docker.sh` 编，pip 和 Python 缓存都在的情况下从启动容器到打好组件约 5 分钟（引擎本身约 2 分钟）。第一次编时碰到两处要改：Inkling-2 的 CMake 找 nvcc（构建时关掉 Inkling），兼容层少三个 P2P 映射（`gfx906/patches/0001-hip-compat-p2p-attributes.patch`）。在 NAS 上直接运行：`strata --version` 输出 `strata 0.1.69`，`--families` 是 `qwen4exp`。
+- 产物：`dist/strata_0.2.22-cob.1_amd64.fpk`（710 MB，0.2.13 时是 1.3 GB，少了 DeepSeek 引擎）、`dist/strata-gfx906_0.2.22-cob.1_amd64.fpk`（302 MB）。
+- **没有实测**：0.2.22 的包装到 NAS 上的升级、加载和推理（下一步做）。
+
 ## gfx906 变体（AMD MI50 / MI60 / Radeon VII）
 
 上游没有 gfx906 的现成引擎：它是单独的 `-DSTRATA_HIP_GFX906=ON` 构建（把 CUDA 源码当 HIP 编译，wave64），上游只说“社区测试过”，
@@ -210,29 +224,36 @@ sudo /var/apps/strata/target/bin/strata --help
 
 - 在 **Ubuntu 22.04 容器**（glibc 2.35）里编译，和上游官方 HIP 包的做法一样，所以产物能跑在飞牛（Debian 12，glibc 2.36）上。实测产物最高要求 GLIBC_2.34、GLIBCXX_3.4.30。
 - ROCm 用 **AMD TheRock 的 gfx906 wheel**（`rocm[libraries,devel]==7.14.0a20260612`，索引 `https://rocm.nightlies.amd.com/v2/gfx906/`）：AMD 正式版 ROCm 已经不带 gfx906，而 TheRock 的 rocBLAS 里有 gfx906 的内核（`rocblas/library/gfx906/`）。上游 gfx906 报告者用的也是 HIP 7.14。
-- 源码是上游 `v0.2.13` 里 0.1.59 引擎的那个提交（`712fec6b4297`）。
-- 引擎、CPU 图片读取器、**GPU 图片读取器**（llama.cpp 的 ggml-hip 编给 gfx906，`strata-vision-hip`）、ROCm 运行库（HIP、HSA、rocBLAS、hipBLAS、comgr……）和 **只有 gfx906 的** rocBLAS 内核数据一起，用上游的 `package_engine.py` 打成标准引擎组件 `0.1.59-linux-x86_64-hip-gfx906`（RUNPATH 都是 `$ORIGIN`，`binary_deps.py` 检查通过）。**运行时连宿主机的用户态库都不需要**，只用内核自带的 amdgpu 驱动（`/dev/kfd`、`/dev/dri`）。
+- 源码是上游 `v0.2.22` 里 0.1.69 引擎的那个提交（`a5bfe0369bfb`，CUDA 引擎组件的 `build_id`）。上游 0.2.16 改了目录结构，CMake 在 `engine/`，读图器在 `terminal/tools/vision/`，打包工具在 `tools/packaging/`；也不再用 llama.cpp（引擎自带 `strata-ggml`）。Inkling-2-Mini 的引擎（`strata-inkling`）的 CMake 在 gfx906 构建下会去找 nvcc，所以构建时关掉（`-DSTRATA_BUILD_INKLING=OFF -DSTRATA_BUILD_INKLING2=OFF`），它本来也是单独的组件。
+- 引擎、CPU 图片读取器、**GPU 图片读取器**（ggml-hip 编给 gfx906，`strata-vision-hip`）、ROCm 运行库（HIP、HSA、rocBLAS、hipBLAS、comgr……）和 **只有 gfx906 的** rocBLAS 内核数据一起，用上游的 `tools/packaging/package_engine.py` 打成标准引擎组件 `0.1.69-linux-x86_64-hip-gfx906`（RUNPATH 都是 `$ORIGIN`，`binary_deps.py` 检查通过）。**运行时连宿主机的用户态库都不需要**，只用内核自带的 amdgpu 驱动（`/dev/kfd`、`/dev/dri`）。
 - 构建过程中踩过的坑都已经写进脚本：Python 环境放在容器自己的文件系统里（放在 ZFS 绑定挂载上，rocm-sdk 建硬链接会报 `Invalid cross-device link`）；用独立版 CPython 3.12（TheRock 的 `rocm-sdk` 在 22.04 的 Python 3.10 / 早期 3.11 上会报 `MetadataPathFinder.invalidate_caches()` 错）；可选的 `APT_MIRROR`、`PIP_MIRROR`（国内的官方源很慢或超时）。
 
 **补丁**（都很小，打不上就让构建失败）：
 
 | 补丁 | 打在哪 | 作用 |
 |---|---|---|
-| `gfx906/patches/0001-hip-compat-stream-priority.patch` | 引擎源码 | gfx906 兼容层缺 `cudaStreamCreateWithPriority`、`cudaDeviceGetStreamPriorityRange` 的映射，`src/core/dflash2.cpp` 编不过；补两行 `#define`。上游到现在的 HEAD 也没补 |
-| `gfx906/patches/0002-dsv41-on-gfx906.patch` | 引擎源码 | 让 DeepSeek 引擎 `strata-dsv41` 能编给 gfx906，见下面“gfx906 上的 DeepSeek V4.1”。只动 DeepSeek 自己的源码和 CMake 段，主引擎 `strata` 编出来和以前逐字节相同（sha256 核对过） |
-| `patches/control/0001-gfx906-opt-in-and-backend.patch` | Control 的 `setup.py` | ① 加开关 `STRATA_EXPERIMENTAL_GFX906=1`（照上游 gfx1103 / gfx1150 的写法），把 gfx906 加进 AMD 支持名单；② 安装时没指定后端就用 `STRATA_ENGINE_BACKEND`，否则同时有 NVIDIA 卡的机器会默认装成 CUDA |
+| `gfx906/patches/0001-hip-compat-p2p-attributes.patch` | 引擎源码 | gfx906 兼容层缺 `cudaDeviceGetP2PAttribute`、`cudaDevP2PAttrNativeAtomicSupported`、`cudaDeviceGetPCIBusId` 的映射，0.1.69 新加的 `src/core/peer_experts.cpp`（两张卡之间借专家）编不过；补三行 `#define`。上游文档说 gfx906 构建“检查过能编”，但 0.1.69 这个提交编不过 |
 | `patches/0001-gpu-vendor.patch` | 宿主 | 只保留本变体厂商的卡（两个变体共用） |
 | `patches/0002-no-online-updates.patch` | 宿主 | 关掉引擎 / Control 的在线更新（两个变体共用） |
 | `patches/0003-q36-context-fallback.patch` | 宿主 | Qwen3.6 显存不够时自动降上下文并记住（两个变体共用；gfx906 不跑 Qwen3.6，不会触发） |
-| `patches/0004-engine-port-base.patch` | 宿主 | 引擎端口从 `STRATA_FPK_ENGINE_PORT_BASE` 起找（CUDA 18500，gfx906 18600），两个应用同时加载不再抢同一个端口（两个变体共用） |
-| `patches/control/0002-dflash2-hf-endpoint.patch` | Control | DFlash2 草稿模型按 `HF_ENDPOINT` 下载（默认 hf-mirror.com），不再写死 huggingface.co（两个变体共用） |
+| `patches/0004-engine-port-base.patch` | 宿主 | 引擎端口从 `STRATA_FPK_ENGINE_PORT_BASE` 起找（CUDA 18500，gfx906 18600），两个应用同时加载不再抢同一个端口；设置里填了“模型服务端口”时以它为准（两个变体共用） |
+| `patches/control/0001-backend-from-package.patch` | Control 的 `setup.py` | 安装时没指定后端就用 `STRATA_ENGINE_BACKEND`，否则同时有 NVIDIA 卡的机器会默认装成 CUDA |
 | `patches/control/0003-gpu-vendor.patch` | Control | Control 的显卡列表也只留本变体厂商的卡（和宿主的 0001 一样），网页上不再把另一家的卡排在第一（两个变体共用） |
 
-`launch.sh` 按 `bin/variant.env`（构建时写入）设置：gfx906 版 `STRATA_FPK_GPU_VENDOR=amd`、`STRATA_ENGINE_BACKEND=hip`、`STRATA_EXPERIMENTAL_GFX906=1`，不链接任何宿主机的库。
+升级到 0.2.22 时去掉的补丁（上游已经做了，或不再需要）：
 
-**能跑哪些模型**：这个引擎只有 `qwen4exp` 一个系列（`strata --families`），也就是 **Qwen3.8-Flash-Next 及其 Coder / Swift / Unsloth / Gyro 等量化**。**Qwen3.6-35B-A3B 不在 gfx906 构建里**（上游文档也这么说），目录里虽然列着，但装了也跑不起来。最小可用的是 Coder IQ1_M（58.4 GB）。**DeepSeek V4.1 由本包自己移植**（上游的 CMake 明确写着 `STRATA_BUILD_DSV41 AND NOT STRATA_HIP_GFX906`，不给 gfx906 编），见下面“gfx906 上的 DeepSeek V4.1”。
+| 原来的补丁 | 为什么去掉 |
+|---|---|
+| `gfx906/patches/0001-hip-compat-stream-priority.patch` | 上游的 gfx906 兼容层已经有这两个映射（新的 0001 是另外三个映射） |
+| `gfx906/patches/0002-dsv41-on-gfx906.patch` | DeepSeek 上游不再支持 |
+| `patches/control/0001-gfx906-opt-in-and-backend.patch` 的前半（`STRATA_EXPERIMENTAL_GFX906`） | 上游已经把 gfx906 列进 AMD 显卡名单；后半（按包选后端）留下来，成了新的 `control/0001-backend-from-package.patch` |
+| `patches/control/0002-dflash2-hf-endpoint.patch` | 上游的 DFlash2 下载已经按 `HF_ENDPOINT` 走（#5083） |
 
-### gfx906 实测（2026-11-15，同一台 NAS，Instinct MI50 32 GB，和 RTX 3060 同机）
+`launch.sh` 按 `bin/variant.env`（构建时写入）设置：gfx906 版 `STRATA_FPK_GPU_VENDOR=amd`、`STRATA_ENGINE_BACKEND=hip`，不链接任何宿主机的库。
+
+**能跑哪些模型**：这个引擎只有 `qwen4exp` 一个系列（`strata --families`），也就是 **Qwen3.8-Flash-Next 及其 Coder / Swift / Unsloth / Gyro 等量化**。**Qwen3.6-35B-A3B 不在 gfx906 构建里**（上游文档也这么说），目录里虽然列着，但装了也跑不起来。最小可用的是 Coder IQ1_M（58.4 GB）。0.2.13-cob.* 的 gfx906 包里有本包自己移植的 DeepSeek V4.1（见下面的历史记录），0.2.22 起去掉了。
+
+### gfx906 实测（2026-11-15，0.2.13-cob.*，同一台 NAS，Instinct MI50 32 GB，和 RTX 3060 同机）
 
 - `appcenter-cli install-fpk` 安装 `strata-gfx906`（端口 47832、共享文件夹 `Strata-gfx906`、应用用户在 video / render 组），和 CUDA 版的 `strata` **同时运行**互不影响（内部端口被占用时自动换一个）。
 - 硬件识别为 MI50；Control 认为 MI50 可用、引擎 `0.1.59 (linux-x86_64-hip)` 可用；装模型时后端自动是 `hip`。
@@ -254,7 +275,9 @@ sudo /var/apps/strata/target/bin/strata --help
   和 Coder IQ1_M 比：生成慢一些（平均约 40 对 60 tok/s），但量化精度更高，适合日常聊天和推理；Coder 适合写代码。
 - **没有实测**：MI60 和 Radeon VII（同一指令集，没跑过）、多张 gfx906 卡。DFlash2 草稿模型能用，但不比 MTP 快（见“补测”）。
 
-### gfx906 上的 DeepSeek V4.1（2026-11-16，本包移植，上游没有）
+### gfx906 上的 DeepSeek V4.1（2026-11-16，0.2.13-cob.* 的历史记录：本包移植，上游没有；0.2.22 起去掉）
+
+下面是 0.2.13 时的做法和测量，留作记录。移植的补丁在 git 历史里（`packaging/fnos/gfx906/patches/0002-dsv41-on-gfx906.patch`，提交 4ea5a835）。
 
 **怎么做的**：上游给 AMD 写的 DeepSeek 引擎只编给 RDNA 系列（wave32，如 R9700）。MI50 是 wave64，主引擎能跑靠的是 gfx906 兼容层：把一个 64 线程的 wave 当成两个 32 线程的 warp，CUDA 的 shuffle / ballot 都按 32 线程模拟。`gfx906/patches/0002-dsv41-on-gfx906.patch` 让 DeepSeek 引擎也走这条路：
 
@@ -333,18 +356,18 @@ BUILD_NUMBER=2 packaging/fnos/build.sh
 APT_MIRROR=http://mirrors.ustc.edu.cn PIP_MIRROR=https://mirrors.cloud.tencent.com/pypi/simple \
     packaging/fnos/gfx906/build-engine-docker.sh /path/to/work
 # 再打 fpk：dist/strata-gfx906_<版本>_amd64.fpk
-VARIANT=gfx906 ENGINE_COMPONENT=/path/to/work/out/components/engine/0.1.59-linux-x86_64-hip-gfx906 packaging/fnos/build.sh
+VARIANT=gfx906 ENGINE_COMPONENT=/path/to/work/out/components/engine/0.1.69-linux-x86_64-hip-gfx906 packaging/fnos/build.sh
 ```
 
-`build.sh` 需要 Node 24.12+、python3、curl、`fnpack`（`~/.local/bin/fnpack` 或 `FNPACK=`）、网络，每个变体的工作目录约 3 GB（`packaging/fnos/build/<变体>/`，下载缓存共用 `packaging/fnos/build/cache/`）。版本号形如 `0.2.13-cob.1`（上游 `0.2.13` + 本地小版本，符合 fork 规则）。换上游版本时同时改 `UPSTREAM_TAG`、`CONTROL_ASSET`、`ENGINE_ASSET`；校验值从该 release 的 `SHA256SUMS.txt` 自动取。
+`build.sh` 需要 Node 24.12+、python3、curl、`fnpack`（`~/.local/bin/fnpack` 或 `FNPACK=`）、网络，每个变体的工作目录约 3 GB（`packaging/fnos/build/<变体>/`，下载缓存共用 `packaging/fnos/build/cache/`）。版本号形如 `0.2.22-cob.1`（上游 `0.2.22` + 本地小版本，符合 fork 规则）。换上游版本时同时改 `UPSTREAM_TAG`、`CONTROL_ASSET`、`ENGINE_ASSET`、`fnos/manifest` 的 `version`，以及 `gfx906/build-engine-docker.sh` 的 `ENGINE_COMMIT`、`PKGVER`（引擎组件的 `build_id` 就是源码提交）；校验值从该 release 的 `SHA256SUMS.txt` 自动取。补丁打不上时构建直接失败，按新代码重做。
 
 ```bash
 packaging/fnos/tests/test_proxy.sh             # 认证代理（用户名密码、/v1 的 API Key（Strata 自己的）、转发、流式、WebSocket、HTTPS），36 项
 packaging/fnos/tests/test_settings.sh          # 安装 / 设置向导的处理（“保持不变”），8 项
 packaging/fnos/tests/test_context_fallback.sh  # Qwen3.6 上下文自动降档的判断，11 项
 packaging/fnos/tests/test_models_dir.sh        # 模型目录的选择（授权目录），8 项
-packaging/fnos/tests/test_port_and_drafter.sh  # 两个应用的引擎端口段、DFlash2 按 HF_ENDPOINT 下载，7 项
-packaging/fnos/tests/test_launch_engine.sh     # 升级时替换内容变了的同版本引擎组件、gfx906 的 STRATA_DSV41_EXE，7 项
+packaging/fnos/tests/test_port_base.sh         # 两个应用的引擎端口段，设置里的端口优先，5 项
+packaging/fnos/tests/test_launch_engine.sh     # 升级时替换内容变了的同版本引擎组件、清掉 0.2.13 留下的 DeepSeek 引擎和 llama.cpp 链接，8 项
 packaging/fnos/tests/test_launch_lifecycle.sh  # 两个变体的宿主端口、宿主退出自动重启、停止和启动失败时不留代理 / 宿主，11 项
 packaging/fnos/tests/test_gpu_vendor_control.sh # Control 的显卡列表只留本变体厂商的卡，5 项
 # 都不需要 GPU / 飞牛
@@ -355,8 +378,8 @@ packaging/fnos/tests/test_gpu_vendor_control.sh # Control 的显卡列表只留�
 ```
 build.sh                  构建脚本（VARIANT=cuda|gfx906）
 tools/make_icon.py        两个变体的应用图标（厂商色 + 厂商名）
-gfx906/                   gfx906 引擎的构建：build-engine-docker.sh（宿主侧）、build-engine.sh（容器里）、patches/（引擎源码补丁）
-patches/                  宿主补丁（0001-gpu-vendor、0002-no-online-updates、0003-q36-context-fallback、0004-engine-port-base）；patches/control/ 是 Control 的补丁（0001-gfx906-opt-in-and-backend、0002-dflash2-hf-endpoint、0003-gpu-vendor）
+gfx906/                   gfx906 引擎的构建：build-engine-docker.sh（宿主侧）、build-engine.sh（容器里）；patches/（引擎源码补丁）
+patches/                  宿主补丁（0001-gpu-vendor、0002-no-online-updates、0003-q36-context-fallback、0004-engine-port-base）；patches/control/ 是 Control 的补丁（0001-backend-from-package、0003-gpu-vendor）
 fnos/                     fpk 骨架（@APPNAME@ 等占位符由 build.sh 替换）
 ├── manifest, config/     应用清单；privilege（应用用户 strata + video/render 组）、resource（共享文件夹、防火墙）
 ├── cmd/                  生命周期脚本（start/stop/status、安装/配置/升级/卸载回调）

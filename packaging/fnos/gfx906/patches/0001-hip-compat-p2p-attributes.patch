@@ -1,0 +1,14 @@
+--- a/engine/include/strata/platform/hip_compat/strata_hip.h	2026-11-27 08:10:35.315614829 +0800
++++ b/engine/include/strata/platform/hip_compat/strata_hip.h	2026-11-27 08:10:35.323615114 +0800
+@@ -96,6 +96,11 @@
+ #define cudaDeviceGetAttribute strata_device_get_attribute
+ #define cudaDeviceSynchronize hipDeviceSynchronize
+ #define cudaDeviceCanAccessPeer hipDeviceCanAccessPeer
++// fnOS package: src/core/peer_experts.cpp (0.1.69) asks two cards for native peer atomics and their PCI bus ids; the gfx906 compat
++// layer had no mapping for these three names, so the gfx906 build stopped there
++#define cudaDeviceGetP2PAttribute hipDeviceGetP2PAttribute
++#define cudaDevP2PAttrNativeAtomicSupported hipDevP2PAttrNativeAtomicSupported
++#define cudaDeviceGetPCIBusId hipDeviceGetPCIBusId
+ #define cudaDeviceEnablePeerAccess hipDeviceEnablePeerAccess
+ #define cudaDeviceDisablePeerAccess hipDeviceDisablePeerAccess
+ #define cudaDeviceGetStreamPriorityRange hipDeviceGetStreamPriorityRange

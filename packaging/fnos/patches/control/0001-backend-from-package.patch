@@ -1,0 +1,13 @@
+--- a/setup.py
++++ b/setup.py
+@@ -11657,6 +11657,10 @@
+                          "sycl = Intel Arc, EXPERIMENTAL: Linux, built from source (docs/INTEL_ARC.md)")
+     ap.add_argument("--skip-build", action="store_true", help=argparse.SUPPRESS)
+     a = ap.parse_args()
++    # fnOS package: an install that names no backend takes the engine family the package carries (STRATA_ENGINE_BACKEND, the
++    # variable strata_control.engine_component reads), so a PC with NVIDIA and AMD cards is not asked and does not default to NVIDIA.
++    if a.backend is None and os.environ.get("STRATA_ENGINE_BACKEND", "").split("-")[0] in ("cuda", "hip"):
++        a.backend = os.environ["STRATA_ENGINE_BACKEND"].split("-")[0]
+     if a.output == "jsonl":
+         jsonl_start()
+     move_over_old_layout()                             # a clone's first run after its pull to the 0.2.16 layout (Q7)

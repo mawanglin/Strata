@@ -1,13 +1,16 @@
---- a/server/native-resources.mjs	2026-11-15 19:03:54.981835840 +0800
-+++ b/server/native-resources.mjs	2026-11-15 19:12:52.234374518 +0800
-@@ -1,5 +1,6 @@
- import {USER_KEY,flagValue} from './native-user-args.mjs';
+diff --git a/server/native-resources.mjs b/server/native-resources.mjs
+index bd38934..d1d18e2 100644
+--- a/server/native-resources.mjs
++++ b/server/native-resources.mjs
+@@ -2,6 +2,7 @@ import {USER_KEY,flagValue,setFlag,capture} from './native-user-args.mjs';
  import {parseEngineVersion} from './engine-version.mjs';
+ import {isHy4} from './hy4.mjs';
+ import {isInkling} from './inkling.mjs';
 +import {readFileSync} from 'node:fs';
  
  /** The engine's own default reserve, and the one setup writes for pictures read on the GPU: neither is a choice of the person. */
  const ENGINE_DEFAULT_RESERVE_MIB=700;
-@@ -131,6 +132,21 @@
+@@ -173,6 +174,21 @@ export function saferStart(config,hardware,model,failure){
   if(/0xC0000135|0xC000007B|0xC0000142|0xC000001D|0xC0000005|0xC0000409|0xC0000022|error while loading shared libraries|cannot open shared object file|\bENOENT\b|exit code 127|exit code 139|illegal instruction/i.test(text))return null;
   const ranOut=/out of memory|memory guard|\boom\b|\bkilled\b|exit code 137|cannot allocate|not enough memory|bad_alloc|insufficient memory/i.test(text),first=ranOut?'The first start ran out of memory':'The first start did not finish';
   if(!/server_exited|exited before|died before|engine stopped|pinned-memory-exhausted|mapped staging|out of memory|memory guard|\bkilled\b/i.test(text))return null;
@@ -29,7 +32,7 @@
   // The engine stopped because the GPU's expert cache got no room (a 10 GB card with the app's 20% reserve and pictures on): the engine can shrink its own
   // reserve only when none was given, and the app always gives one. Ask for less kept free (never under 1024 MiB: below that the driver pages
   // graphics memory to RAM, #2065) and, when that is not enough, for a shorter context. Never saved.
-@@ -170,3 +186,18 @@
+@@ -212,3 +228,18 @@ export function saferStart(config,hardware,model,failure){
   args.push('--resident-budget-gib',String(budget));
   return {config:{...config,args},words:`${first}, so Strata started again in low-memory mode: ${budget} GB of the model stays in RAM and the rest is read from the SSD. It is slower, but it should load.`,detail:`--resident-budget-gib ${budget}`};
  }
@@ -48,17 +51,19 @@
 + const m=run.match(/not enough VRAM for (\d+) slots at a context of \d+ \(([\d.]+) GiB each, ([\d.]+) GiB free\)/);
 + return m?{slots:Number(m[1]),eachGib:Number(m[2]),freeGib:Number(m[3])}:{slots:0,eachGib:0,freeGib:0};
 +}
---- a/server/native-control.mjs	2026-11-15 19:03:56.137878059 +0800
-+++ b/server/native-control.mjs	2026-11-15 19:08:54.985108601 +0800
-@@ -2,6 +2,7 @@
- import {missingFilesError,missingNames} from './missing-files.mjs';
+diff --git a/server/native-control.mjs b/server/native-control.mjs
+index 31bea81..86accb6 100644
+--- a/server/native-control.mjs
++++ b/server/native-control.mjs
+@@ -6,6 +6,7 @@ import { isInkling, isInklingFamily, inklingVisionShard, withoutInklingVision }
+ import { metricsPowerW, noteEnginePower } from './energy-meter.mjs';
  import { spawn } from 'node:child_process';
  import {chooseParallel,applyParallel,withoutParallel,FALLBACK_NOTE} from './native-parallel.mjs';
 +import {q36VramStop} from './native-resources.mjs';
  import { randomBytes, randomUUID, createHash } from 'node:crypto';
  import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync, realpathSync, copyFileSync, renameSync, rmSync, statfsSync, unlinkSync, chmodSync, statSync, accessSync, constants } from 'node:fs';
  import { join, resolve, dirname, basename, sep, relative, isAbsolute } from 'node:path';
-@@ -530,8 +531,8 @@
+@@ -683,8 +684,8 @@ return {summary:result.summary??'Deleted',removed:result.plan?.gb??null};}
      retried={words,detail};if(dropParallel){instance.parallel=1;if(!safer)parallelNote=FALLBACK_NOTE;}
      append(id,`The first start stopped (${said}). Starting once more: ${detail}`);job.summary=words;job.details=[said,`Second try: ${detail}`];instance.notice=words;emit();
      delete instance.splitNote;
