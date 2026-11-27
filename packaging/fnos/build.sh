@@ -151,7 +151,7 @@ else
 fi
 [ -f "${ENGINE_DIR}/strata" ] || die "engine package has no strata binary"
 
-# ---- 模型形状的引擎（Inkling-2-Mini）------------------------------------------------
+# ---- 模型形状的引擎（Inkling-2-Mini、Hy4-Flash）------------------------------------------------
 # 放在 shape-bundle/<形状>/<包文件夹>/，launch.sh 启动时装到 <components>/shapes/<形状>/engine/<包文件夹>/（Control 在那里找）。
 # 文件夹名和 Control 的 updater.folder_name 一样：<版本>-<平台>-<后端>[-<变体>]。
 SHAPES="${APP}/shape-bundle"
@@ -171,6 +171,18 @@ elif [ -n "${INKLING_COMPONENT:-}" ]; then
     cp -a "${INKLING_COMPONENT}" "${SHAPES}/inkling2/$(basename "${INKLING_COMPONENT}")"
 else
     log "NOTE: no INKLING_COMPONENT: this package carries no Inkling-2-Mini engine"
+fi
+# Tencent Hy4-Flash 的引擎（strata-hy4）：上游 0.2.22 的发布里没有它的包（NVIDIA 的也没有），gfx906 版带 gfx906/build-engine.sh 编的
+# （HY4_COMPONENT 指向它，没有就不带）。
+if [ "${VARIANT}" = gfx906 ] && [ -n "${HY4_COMPONENT:-}" ]; then
+    HY4_COMPONENT="$(cd "${HY4_COMPONENT}" && pwd)"
+    log "Hy4-Flash engine (${HY4_COMPONENT})"
+    grep -q '"id": *"strata-hy4"' "${HY4_COMPONENT}/engine-component.json" && grep -q '"gfx906"' "${HY4_COMPONENT}/engine-component.json" \
+        || die "${HY4_COMPONENT} is not a gfx906 strata-hy4 component"
+    mkdir -p "${SHAPES}/hy4"
+    cp -a "${HY4_COMPONENT}" "${SHAPES}/hy4/$(basename "${HY4_COMPONENT}")"
+elif [ "${VARIANT}" = gfx906 ]; then
+    log "NOTE: no HY4_COMPONENT: this package carries no Hy4-Flash engine"
 fi
 for d in "${SHAPES}"/*/*/; do
     [ -d "${d}" ] || continue

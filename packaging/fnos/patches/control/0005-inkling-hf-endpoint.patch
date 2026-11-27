@@ -1,3 +1,27 @@
+--- a/strata_control/hy4_family.py
++++ b/strata_control/hy4_family.py
+@@ -121,8 +121,21 @@
+     return []
+ 
+ 
++def _hf_mirror(url: str) -> str:
++    """fnOS package: a huggingface.co address through HF_ENDPOINT (a mirror such as https://hf-mirror.com) when it is set, as for Inkling-2-Mini
++    (inkling_family._hf_mirror); the path is unchanged, so the size and SHA-256 pins still apply."""
++    ep = (os.environ.get("HF_ENDPOINT") or "").strip().rstrip("/")
++    if ep.startswith(("http://", "https://")) and url.startswith("https://huggingface.co/"):
++        return ep + url[len("https://huggingface.co"):]
++    return url
++
++
+ def urls_for(name: str, source: dict) -> list[str]:
+     """The URLs of one file at one source (several for parts, joined in order by the downloader)."""
++    return [_hf_mirror(u) for u in _urls_for(name, source)]
++
++
++def _urls_for(name: str, source: dict) -> list[str]:
+     listed = (source.get("files") or {}).get(name)
+     if listed:
+         return [listed] if isinstance(listed, str) else list(listed)
 --- a/strata_control/inkling_family.py
 +++ b/strata_control/inkling_family.py
 @@ -256,14 +256,24 @@

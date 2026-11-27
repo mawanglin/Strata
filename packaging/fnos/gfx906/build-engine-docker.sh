@@ -31,6 +31,7 @@ printf '%s\n' "${ENGINE_COMMIT:0:9}" > "${WORK}/src/BUILD_ID"
 [ "${HERE}/build-engine.sh" -ef "${WORK}/build-engine.sh" ] || cp "${HERE}/build-engine.sh" "${WORK}/build-engine.sh"
 # 对引擎源码的补丁
 if ! [ "${HERE}/patches" -ef "${WORK}/patches" ]; then rm -rf "${WORK}/patches"; mkdir -p "${WORK}/patches"; [ -d "${HERE}/patches" ] && cp -r "${HERE}/patches/." "${WORK}/patches/"; fi
+if ! [ "${HERE}/hy4" -ef "${WORK}/hy4" ]; then rm -rf "${WORK}/hy4"; mkdir -p "${WORK}/hy4"; [ -d "${HERE}/hy4" ] && cp -r "${HERE}/hy4/." "${WORK}/hy4/"; fi   # strata-hy4 的单独 CMake
 
 ${SUDO} docker run --rm -v "${WORK}:/work" -e PKGVER="${PKGVER}" -e COMMIT="${ENGINE_COMMIT}" \
     ${ROCM_VERSION:+-e ROCM_VERSION="${ROCM_VERSION}"} ${JOBS:+-e JOBS="${JOBS}"} ${APT_MIRROR:+-e APT_MIRROR="${APT_MIRROR}"} ${PIP_MIRROR:+-e PIP_MIRROR="${PIP_MIRROR}"} \

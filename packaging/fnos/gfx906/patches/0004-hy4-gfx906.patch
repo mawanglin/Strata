@@ -1,0 +1,34 @@
+diff -ru a/engine/src/hy4flash/run/hy4_gpu.h b/engine/src/hy4flash/run/hy4_gpu.h
+--- a/engine/src/hy4flash/run/hy4_gpu.h
++++ b/engine/src/hy4flash/run/hy4_gpu.h
+@@ -405,7 +405,9 @@
+     if (cached < 0) {
+         hipDeviceProp_t dp{};
+         if (hipGetDeviceProperties(&dp, 0) == hipSuccess)
+-            cached = (std::strncmp(dp.gcnArchName, "gfx10", 5) == 0) ? 1 : 0;
++            // fnOS package (gfx906 patch 0004): Vega (gfx9: MI50 / MI60 / Radeon VII) has no WMMA either; it has the same
++            // v_dot4_i32_i8 / v_dot2_f32_f16 the RDNA2 kernels use, so it takes the RDNA2 path everywhere.
++            cached = (std::strncmp(dp.gcnArchName, "gfx10", 5) == 0 || std::strncmp(dp.gcnArchName, "gfx9", 4) == 0) ? 1 : 0;
+         else
+             cached = 0;
+     }
+@@ -413,6 +415,19 @@
+ #endif
+ }
+ typedef _Float16 hv2 __attribute__((ext_vector_type(2)));
++#if defined(__GFX9__)
++// fnOS package (gfx906 patch 0004): the kernels are written for wave32 (lane = threadIdx.x & 31, shuffles within 32 lanes).
++// gfx9 runs wave64, where HIP's __shfl* default to a width of 64: __shfl(v, lane) in the upper half would read the lower
++// half.  Pin the default width to 32 (an explicit width stays as given), the same as on RDNA.
++template <class T> __device__ __forceinline__ T hy4_w32_shfl(T v, int src, int w = 32) { return __shfl(v, src, w); }
++template <class T> __device__ __forceinline__ T hy4_w32_shfl_xor(T v, int m, int w = 32) { return __shfl_xor(v, m, w); }
++template <class T> __device__ __forceinline__ T hy4_w32_shfl_down(T v, unsigned d, int w = 32) { return __shfl_down(v, d, w); }
++template <class T> __device__ __forceinline__ T hy4_w32_shfl_up(T v, unsigned d, int w = 32) { return __shfl_up(v, d, w); }
++#define __shfl(...) ::hy4::hy4_w32_shfl(__VA_ARGS__)
++#define __shfl_xor(...) ::hy4::hy4_w32_shfl_xor(__VA_ARGS__)
++#define __shfl_down(...) ::hy4::hy4_w32_shfl_down(__VA_ARGS__)
++#define __shfl_up(...) ::hy4::hy4_w32_shfl_up(__VA_ARGS__)
++#endif
+ __device__ __forceinline__ uint32_t h2_sub(uint32_t a, uint32_t b) { return __builtin_bit_cast(uint32_t, __builtin_bit_cast(hv2, a) - __builtin_bit_cast(hv2, b)); }
+ __device__ __forceinline__ uint32_t h2_mul(uint32_t a, uint32_t b) { return __builtin_bit_cast(uint32_t, __builtin_bit_cast(hv2, a) * __builtin_bit_cast(hv2, b)); }
+ __device__ __forceinline__ uint32_t h2_splat(float f) {

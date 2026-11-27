@@ -191,3 +191,40 @@ EOJ
     done
     log "done: $(ls -d "${IOUT}"/*/)"
 fi
+
+# Tencent Hy4-Flash 的引擎（strata-hy4）：上游也只发 NVIDIA 的包。它本身是 HIP 写的（engine/src/hy4flash/run），没有 WMMA 的 RDNA2
+# 有一套 sdot4 / fdot2 内核；patches/0004-hy4-gfx906.patch 让 gfx9 也走这套，并把 shuffle 的默认宽度固定为 32（代码按 wave32 写）。
+# 主工程的 HIP 只认 wave32 的 RDNA，所以用 /work/hy4/CMakeLists.txt（照上游 strata-hy4 目标写的）单独编。
+# 打成组件 strata-hy4（out/components/shapes/hy4/engine/<版本>-linux-x86_64-hip-gfx906/）。HY4=0 跳过。
+if [ "${HY4:-1}" = 1 ]; then
+    log "Hy4-Flash engine (strata-hy4, HIP for ${ARCH})"
+    rm -rf "${OUT}/bhy4"
+    cmake -G Ninja -S /work/hy4 -B "${OUT}/bhy4" -DCMAKE_BUILD_TYPE=Release -DSTRATA_ENGINE_ROOT="${SRC}/engine" \
+        -DCMAKE_HIP_ARCHITECTURES="${ARCH}" "${HIPDEFS[@]}" \
+        -DCMAKE_C_COMPILER="${HP}/llvm/bin/clang" -DCMAKE_CXX_COMPILER="${HP}/llvm/bin/clang++" \
+        "-DCMAKE_EXE_LINKER_FLAGS=-Wl,-rpath,'\$ORIGIN' -Wl,--enable-new-dtags -L${HP}/lib" > "${OUT}/cfg-hy4.log" 2>&1 \
+        || { tail -40 "${OUT}/cfg-hy4.log"; exit 1; }
+    nice -n 10 cmake --build "${OUT}/bhy4" --target strata-hy4 -j "${JOBS}" -- -k 0 > "${OUT}/build-hy4.log" 2>&1 \
+        || { grep -a "^FAILED" "${OUT}/build-hy4.log"; grep -a " error: " "${OUT}/build-hy4.log" | sort | uniq | head -60; exit 1; }
+    [ -x "${OUT}/bhy4/strata-hy4" ] || { echo "no strata-hy4 binary" >&2; exit 1; }
+    HSTAGE="${OUT}/hstage"; rm -rf "${HSTAGE}"; mkdir -p "${HSTAGE}"
+    cat > "${HSTAGE}/BUILD.json" <<EOJ
+{"version": "${PKGVER}", "shape": "hy4", "source": "fnos-gfx906 ${COMMIT}", "variant": "gfx906", "archs": ["${ARCH}"], "portable": true, "rocm": "${ROCM_VERSION} (TheRock gfx906)"}
+EOJ
+    "${PY}" tools/packaging/collect_libs.py --binary "${OUT}/bhy4/strata-hy4" --search "${LIBW}/lib" --search "${HP}/lib" --search "${CORE}/lib" --search "${HP}/lib/llvm/lib" \
+        ${SYSDEPS:+--search "${HP}/lib/rocm_sysdeps/lib"} --also 'libamd_comgr.so*' --also 'libhiprtc*.so*' \
+        --out "${HSTAGE}" >> "${OUT}/collect-hy4.log" 2>&1 \
+        || { tail -40 "${OUT}/collect-hy4.log"; exit 1; }
+    cp "${OUT}/bhy4/strata-hy4" "${HSTAGE}/"
+    for f in "${HSTAGE}"/*.so "${HSTAGE}"/*.so.*; do [ -f "$f" ] && [ ! -L "$f" ] && patchelf --set-rpath '$ORIGIN' "$f"; done
+    HOUT="${OUT}/components/shapes/hy4/engine"; mkdir -p "${HOUT}"
+    "${PY}" tools/packaging/package_engine.py --src "${HSTAGE}" --backend hip --version "${PKGVER}" --out "${HOUT}" --arch "${ARCH}" \
+        --variant gfx906 --platform linux-x86_64 --shape hy4 --entrypoint strata-hy4 --build-id "${COMMIT:0:12}+rocm${ROCM_VERSION}" --tree \
+        --notes "Tencent Hy4-Flash engine for AMD gfx906 (MI50 / MI60 / Radeon VII), fnOS package: upstream's HIP engine on its RDNA2 (no-WMMA) kernels, ROCm ${ROCM_VERSION} from TheRock" \
+        > "${OUT}/package-hy4.log" 2>&1 || { tail -40 "${OUT}/package-hy4.log"; exit 1; }
+    for d in "${HOUT}"/*/; do
+        "${PY}" tools/packaging/package_engine.py --verify "$d"
+        "${PY}" tools/packaging/binary_deps.py "$d" | tail -5
+    done
+    log "done: $(ls -d "${HOUT}"/*/)"
+fi
