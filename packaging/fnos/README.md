@@ -83,6 +83,8 @@ Strata 首次使用要下载几十 GB 的模型。向导里可选：
 1. 在飞牛应用中心里本应用的“设置 → 授权目录”添加一个文件夹（比如自己的 `Model`），设置里“模型目录”选“授权目录里的文件夹”，重启应用。
 2. 模型放进它下面的 **`Strata` 子文件夹**（`/vol1/1000/Model/Strata`），不和你放在 `Model` 里的别的东西混在一起。
 3. **NVIDIA 版和 gfx906 版授权同一个文件夹，就共用一个模型库**：一边下载过的模型，另一边“下载”时只校验、不重复下载（两边都能跑的是 Qwen3.8-Flash-Next 系列）。
+4. 也可以直接授权模型库本身（名字叫 `Strata` 的文件夹，如 `/vol1/1000/Model/Strata`），这时直接用它。0.2.22-cob.2 起才对：之前 gfx906 版会把它当成 CUDA 版的共享文件夹（也叫 `Strata`），去用它下面的 `models/`，读不到模型（2026-11-27 碰到）。
+5. 设置里的“模型目录”要选“授权目录里的文件夹”。只加授权目录、模型目录还是“本应用的共享文件夹”时，应用仍用自己的共享文件夹。
 
 为什么要授权：飞牛的共享文件夹由它自己的 **Trim-ACL**（`/usr/trim/bin/trimacl`）管，每个应用只能访问自己的共享文件夹和被授权的文件夹；应用（包括 `cmd/` 生命周期脚本）以应用用户运行，改不了别的目录的权限（试过 POSIX ACL：写得进去但不起作用，已撤销）。“授权目录”就是飞牛给文件夹加上应用用户的 Trim-ACL（实测 `Model` 上多了 uid 899、900 两条允许规则，继承到子目录和文件）。
 
@@ -365,7 +367,7 @@ VARIANT=gfx906 ENGINE_COMPONENT=/path/to/work/out/components/engine/0.1.69-linux
 packaging/fnos/tests/test_proxy.sh             # 认证代理（用户名密码、/v1 的 API Key（Strata 自己的）、转发、流式、WebSocket、HTTPS），36 项
 packaging/fnos/tests/test_settings.sh          # 安装 / 设置向导的处理（“保持不变”），8 项
 packaging/fnos/tests/test_context_fallback.sh  # Qwen3.6 上下文自动降档的判断，11 项
-packaging/fnos/tests/test_models_dir.sh        # 模型目录的选择（授权目录），8 项
+packaging/fnos/tests/test_models_dir.sh        # 模型目录的选择（授权目录；gfx906 版授权 Model/Strata 本身），12 项
 packaging/fnos/tests/test_port_base.sh         # 两个应用的引擎端口段，设置里的端口优先，5 项
 packaging/fnos/tests/test_launch_engine.sh     # 升级时替换内容变了的同版本引擎组件、清掉 0.2.13 留下的 DeepSeek 引擎和 llama.cpp 链接，8 项
 packaging/fnos/tests/test_launch_lifecycle.sh  # 两个变体的宿主端口、宿主退出自动重启、停止和启动失败时不留代理 / 宿主，11 项

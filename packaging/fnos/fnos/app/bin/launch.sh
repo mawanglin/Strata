@@ -38,7 +38,9 @@ mkdir -p "${SHARE}/models" "${SHARE}/workspace"
 # 飞牛的共享文件夹由它自己的 Trim-ACL 管，应用（包括 cmd/ 脚本）以应用用户运行，改不了别的目录的权限；“授权目录”是飞牛
 # 给应用开放别的文件夹的正式办法（它给这个文件夹加上应用用户的 Trim-ACL），通过 TRIM_DATA_ACCESSIBLE_PATHS 传进来。
 #   - 授权的是用户自己的文件夹（如 /vol1/1000/Model）：模型放进它的 Strata 子文件夹，不和别的东西混在一起；
-#   - 授权的是另一个 Strata 的共享文件夹（variant.env 的 STRATA_FPK_OTHER_SHARE）：用它的 models。
+#   - 授权的就是模型库本身（名字叫 Strata 的用户文件夹，如 /vol1/1000/Model/Strata）：直接用它；
+#   - 授权的是另一个 Strata 的共享文件夹（variant.env 的 STRATA_FPK_OTHER_SHARE，飞牛放在 /vol*/@appshare/ 下）：用它的 models。
+#     只认 @appshare 下的：gfx906 版的“另一个共享文件夹”也叫 Strata，不能和用户的 Model/Strata 混淆（2026-11-27 碰到过）。
 # 取第一个能写的；都不能用时退回本应用自己的，日志里说明。
 MODELS_DIR="${SHARE}/models"
 case "${STRATA_FPK_MODELS:-own}" in
@@ -49,8 +51,9 @@ case "${STRATA_FPK_MODELS:-own}" in
             p="${p%/}"
             [ -n "${p}" ] || continue
             case "${p}" in
-                */"${STRATA_FPK_OTHER_SHARE:-//}") cand="${p}/models" ;;
-                */"${STRATA_FPK_OTHER_SHARE:-//}"/models) cand="${p}" ;;
+                */@appshare/"${STRATA_FPK_OTHER_SHARE:-//}") cand="${p}/models" ;;
+                */@appshare/"${STRATA_FPK_OTHER_SHARE:-//}"/models) cand="${p}" ;;
+                */Strata) cand="${p}" ;;
                 *) cand="${p}/Strata" ;;
             esac
             mkdir -p "${cand}" 2>/dev/null || true

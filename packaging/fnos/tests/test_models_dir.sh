@@ -22,4 +22,15 @@ sed -i 's/STRATA_FPK_MODELS=shared/STRATA_FPK_MODELS=other/' "$T/var/settings.en
 check "old setting value 'other' works the same"          "$(run "$T/vol1/1000/Model")" "$T/vol1/1000/Model/Strata"
 sed -i 's/STRATA_FPK_MODELS=other/STRATA_FPK_MODELS=own/' "$T/var/settings.env"
 check "own selected -> own even when authorized"          "$(run "$T/vol1/1000/Model")" "$OWN"
+# gfx906 版：另一个应用的共享文件夹也叫 Strata，不能和用户自己的 Model/Strata 混淆
+sed -i 's/STRATA_FPK_MODELS=own/STRATA_FPK_MODELS=shared/' "$T/var/settings.env"
+printf 'STRATA_FPK_VARIANT=gfx906\nSTRATA_FPK_GPU_VENDOR=amd\nSTRATA_FPK_ENGINE_BACKEND=hip\nSTRATA_FPK_OTHER_APP=strata\nSTRATA_FPK_OTHER_SHARE=Strata\n' > "$T/app/bin/variant.env"
+run906() { TRIM_APPDEST="$T/app" TRIM_PKGVAR="$T/var" TRIM_DATA_SHARE_PATHS="$T/vol1/@appshare/Strata-gfx906" TRIM_DATA_ACCESSIBLE_PATHS="$1" \
+        bash "$T/app/bin/launch.sh" exec sh -c 'echo "$STRATA_MODELS_DIR"' 2>/dev/null | tail -1; }
+mkdir -p "$T/vol1/1000/Model/Strata"
+check "gfx906: the library folder Model/Strata itself -> it"       "$(run906 "$T/vol1/1000/Model/Strata")" "$T/vol1/1000/Model/Strata"
+check "gfx906: Model/Strata and Model both authorized -> Model/Strata" "$(run906 "$T/vol1/1000/Model/Strata:$T/vol1/1000/Model")" "$T/vol1/1000/Model/Strata"
+check "gfx906: no stray Model/Strata/models made"                   "$([ -e "$T/vol1/1000/Model/Strata/models" ] && echo made || echo none)" none
+check "gfx906: the CUDA app's share -> its models"                  "$(run906 "$T/vol1/@appshare/Strata")" "$T/vol1/@appshare/Strata/models"
+
 echo; [ "$fails" = 0 ] && echo "all passed" || echo "$fails failed"; exit "$fails"
