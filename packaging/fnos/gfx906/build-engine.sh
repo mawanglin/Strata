@@ -155,6 +155,8 @@ log "done: $(ls -d "${OUT}"/components/engine/*/)"
 # 归约都按 32 线程一组（__shfl_xor(v, m, 32)），没有 WMMA 的卡走普通路径，hipBLASLt 运行时才加载、没有就不用，所以按 gfx906 编它。
 # 主工程的 HIP 只认 wave32 的 RDNA（cmake/hip_backend.cmake），所以单独配置 inkling2 的 CMake（它支持单独构建）。
 # 打成单独的组件 strata-inkling（out/components/shapes/inkling2/engine/<版本>-linux-x86_64-hip-gfx906/）。INKLING=0 跳过。
+# patches/0002-inkling-rocblas.patch 让它在 gfx906 上用 rocBLAS 做矩阵乘（hipBLASLt 没有 gfx906 的内核），所以 rocBLAS 和它的 gfx906 内核
+# 数据（dlopen，不在 DT_NEEDED 里）也放进这个组件。
 if [ "${INKLING:-1}" = 1 ]; then
     log "Inkling-2-Mini engine (strata-inkling, its HIP backend for ${ARCH})"
     cmake -G Ninja -S engine/src/inkling2 -B "${OUT}/bi" -DCMAKE_BUILD_TYPE=Release -DSTRATA_ENABLE_HIP=ON -DSTRATA_ENABLE_CUDA=OFF \
@@ -172,7 +174,9 @@ if [ "${INKLING:-1}" = 1 ]; then
 {"version": "${PKGVER}", "shape": "inkling2", "source": "fnos-gfx906 ${COMMIT}", "variant": "gfx906", "archs": ["${ARCH}"], "portable": true, "rocm": "${ROCM_VERSION} (TheRock gfx906)"}
 EOJ
     "${PY}" tools/packaging/collect_libs.py --binary "${OUT}/bi/strata-inkling" --search "${LIBW}/lib" --search "${HP}/lib" --search "${CORE}/lib" --search "${HP}/lib/llvm/lib" \
-        ${SYSDEPS:+--search "${HP}/lib/rocm_sysdeps/lib"} --also 'libamd_comgr.so*' --also 'libhiprtc*.so*' --out "${ISTAGE}" >> "${OUT}/collect-inkling.log" 2>&1 \
+        ${SYSDEPS:+--search "${HP}/lib/rocm_sysdeps/lib"} --also 'libamd_comgr.so*' --also 'libhiprtc*.so*' \
+        --also 'librocblas.so*' --data "${LIBW}/lib/rocblas/library=rocblas/library" --data-arch "${ARCH}" \
+        --out "${ISTAGE}" >> "${OUT}/collect-inkling.log" 2>&1 \
         || { tail -40 "${OUT}/collect-inkling.log"; exit 1; }
     cp "${OUT}/bi/strata-inkling" "${ISTAGE}/"
     for f in "${ISTAGE}"/*.so "${ISTAGE}"/*.so.*; do [ -f "$f" ] && [ ! -L "$f" ] && patchelf --set-rpath '$ORIGIN' "$f"; done
