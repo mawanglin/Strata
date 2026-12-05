@@ -17,12 +17,12 @@
 
 | | 来源 | 在不在包里 |
 |---|---|---|
-| 网页界面和宿主（Node 服务） | 上游 release 标签 `v0.2.22` 的 `app/host`，构建时用 `npm ci && vite build` 重新构建 | 在 |
+| 网页界面和宿主（Node 服务） | 上游 release 标签 `v0.2.27` 的 `app/host`，构建时用 `npm ci && vite build` 重新构建 | 在 |
 | Node 24.12.0 | nodejs.org 官方包（核对 SHA-256） | 在 |
-| Python 3.12 + 全部依赖（numpy、jinja2、Pillow …）+ 模型处理工具（自带 `strata-gguf-py`） | 上游 Terminal 包 `strata-control-0.1.69`（核对 SHA-256） | 在 |
-| 推理引擎 + CUDA 13 运行库（cudart、cuBLAS、cuBLASLt）+ GPU 图片读取器 | 上游引擎包 `strata-engine-0.1.69-*-cuda-cuda13`（核对 SHA-256） | 在 |
+| Python 3.12 + 全部依赖（numpy、jinja2、Pillow …）+ 模型处理工具（自带 `strata-gguf-py`） | 上游 Terminal 包 `strata-control-0.1.74.2`（核对 SHA-256） | 在 |
+| 推理引擎 + CUDA 13 运行库（cudart、cuBLAS、cuBLASLt）+ GPU 图片读取器 | 上游 `v0.2.25` 的 CUDA 引擎 0.1.73（核对 SHA-256） | 在 |
 | DeepSeek V4.1 | **不再支持**：上游从 0.2.14 起去掉了它（`docs/DEEPSEEK41.md`：0.2.13 是最后一个能跑它的版本）。0.2.13-cob.* 的包能跑，见下面的历史记录 | 不在 |
-| Tencent Hy4-Flash、Inkling-2-Mini 的引擎（`strata-hy4`、`strata-inkling`） | 上游的单独组件，本包没带，也没测 | 不在 |
+| 模型专用引擎 | CUDA 版带 Qwen4-35B-A3B（0.1.74）、Ling-3.2-Air、Inkling-2-Mini（均为 0.1.73）和 Tencent Hy4-Flash（0.1.67）。gfx906 版可带本地编译的 Inkling-2-Mini、Hy4-Flash 组件。 | 在 |
 | 网页端口的认证反向代理 | `app/bin/proxy.mjs`（Node 标准库，无第三方依赖） | 在 |
 | **NVIDIA 驱动的内核模块** | 飞牛应用中心的 `Nvidia-Driver-580` | **不在**：内核模块不可能放进应用包 |
 | **`libcuda.so.1`、`libnvidia-ml.so.1`** | 同上 | **不在**：它们必须和内核模块**同一个版本**，打进包里一旦驱动升级就会对不上。运行时只把这几个库做成符号链接放进应用自己的一个目录（`var/hostlibs`），再加进 `LD_LIBRARY_PATH`，不会把宿主机别的库带进来 |
@@ -384,10 +384,11 @@ APT_MIRROR=http://mirrors.ustc.edu.cn PIP_MIRROR=https://mirrors.cloud.tencent.c
     packaging/fnos/gfx906/build-engine-docker.sh /path/to/work
 # 再打 fpk：dist/strata-gfx906_<版本>_amd64.fpk
 VARIANT=gfx906 ENGINE_COMPONENT=/path/to/work/out/components/engine/0.1.69-linux-x86_64-hip-gfx906 \
-    INKLING_COMPONENT=/path/to/work/out/components/shapes/inkling2/engine/0.1.69-linux-x86_64-hip-gfx906 packaging/fnos/build.sh
+    INKLING_COMPONENT=/path/to/work/out/components/shapes/inkling2/engine/0.1.69-linux-x86_64-hip-gfx906 \
+    HY4_COMPONENT=/path/to/work/out/components/shapes/hy4/engine/0.1.69-linux-x86_64-hip-gfx906 packaging/fnos/build.sh
 ```
 
-`build.sh` 需要 Node 24.12+、python3、curl、`fnpack`（`~/.local/bin/fnpack` 或 `FNPACK=`）、网络，每个变体的工作目录约 3 GB（`packaging/fnos/build/<变体>/`，下载缓存共用 `packaging/fnos/build/cache/`）。版本号形如 `0.2.22-cob.1`（上游 `0.2.22` + 本地小版本，符合 fork 规则）。换上游版本时同时改 `UPSTREAM_TAG`、`CONTROL_ASSET`、`ENGINE_ASSET`、`fnos/manifest` 的 `version`，以及 `gfx906/build-engine-docker.sh` 的 `ENGINE_COMMIT`、`PKGVER`（引擎组件的 `build_id` 就是源码提交）；校验值从该 release 的 `SHA256SUMS.txt` 自动取。补丁打不上时构建直接失败，按新代码重做。
+`build.sh` 需要 Node 24.12+、python3、curl、`fnpack`（`~/.local/bin/fnpack` 或 `FNPACK=`）、网络，每个变体的工作目录约 3 GB（`packaging/fnos/build/<变体>/`，下载缓存共用 `packaging/fnos/build/cache/`）。版本号形如 `0.2.27-cob.1`（上游版本加本地小版本）。`UPSTREAM_TAG` 决定网页宿主源码和 Control 的下载来源，`ENGINE_TAG` 决定 CUDA 主引擎、Inkling 和 Ling 的下载来源。脚本按每个组件所属的 release 核对 SHA-256。换上游版本时也要核对 `fnos/manifest` 的版本和打包补丁。gfx906 的引擎由 `ENGINE_COMPONENT`、`INKLING_COMPONENT` 和 `HY4_COMPONENT` 指定。
 
 ```bash
 packaging/fnos/tests/test_proxy.sh             # 认证代理（用户名密码、/v1 的 API Key（Strata 自己的）、转发、打开网页时的令牌、流式、WebSocket、HTTPS），42 项

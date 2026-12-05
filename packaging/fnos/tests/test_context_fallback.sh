@@ -4,7 +4,7 @@
 set -eu
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "${HERE}/../../.." && pwd)"
-TAG="${UPSTREAM_TAG:-v0.2.22}"
+TAG="${UPSTREAM_TAG:-v0.2.27}"
 T="$(mktemp -d)"; trap 'rm -rf "${T}"' EXIT
 git -C "${REPO}" archive "${TAG}" app/host/server | tar -x -C "${T}"
 for p in "${HERE}"/../patches/*.patch; do (cd "${T}/app/host" && patch -p1 -s < "${p}"); done

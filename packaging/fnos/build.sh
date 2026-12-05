@@ -25,13 +25,14 @@
 set -euo pipefail
 
 UPSTREAM_REPO="${UPSTREAM_REPO:-Niko1221/Strata}"
-UPSTREAM_TAG="${UPSTREAM_TAG:-v0.2.22}"
-CONTROL_ASSET="${CONTROL_ASSET:-strata-control-0.1.69-linux-x86_64.tar.gz}"
-ENGINE_ASSET="${ENGINE_ASSET:-strata-engine-0.1.69-linux-x86_64-cuda-cuda13.tar.gz}"
-# 上游从 0.2.14 起不再支持 DeepSeek V4.1（docs/DEEPSEEK41.md），本包也不再带它的引擎。
-# Inkling-2-Mini 的引擎（strata-inkling）是单独的组件，上游让 Strata 第一次选这个模型时从更新源下载；本包不在线更新程序，
-# 所以随包带着：CUDA 版用上游的包，gfx906 版用 gfx906/build-engine.sh 编的（INKLING_COMPONENT 指向它，没有就不带）。
-INKLING_ASSET="${INKLING_ASSET:-strata-inkling-0.1.69-linux-x86_64-cuda-cuda13.tar.gz}"
+UPSTREAM_TAG="${UPSTREAM_TAG:-v0.2.27}"
+CONTROL_ASSET="${CONTROL_ASSET:-strata-control-0.1.74.2-linux-x86_64.tar.gz}"
+ENGINE_TAG="${ENGINE_TAG:-v0.2.25}"
+ENGINE_ASSET="${ENGINE_ASSET:-strata-engine-0.1.73-linux-x86_64-cuda-cuda13.tar.gz}"
+INKLING_ASSET="${INKLING_ASSET:-strata-inkling-0.1.73-linux-x86_64-cuda-cuda13.tar.gz}"
+LING32_ASSET="strata-ling32-0.1.73-linux-x86_64-cuda-cuda13.tar.gz"
+QWEN4_ASSET="strata-q4-lite-0.1.74-linux-x86_64-cuda-cuda13.tar.gz"
+HY4_ASSET="strata-hy4-0.1.67-linux-x86_64-cuda-cuda13.tar.gz"
 NODE_VERSION="${NODE_VERSION:-24.12.0}"
 # nodejs.org 的 SHASUMS256.txt 里 v24.12.0 linux-x64 的值（和 apps/desktop/scripts/fetch-node.sh 记录的一致）。
 NODE_SHA256="${NODE_SHA256:-6159227e0af7d7c3c6bb2fa900452b04a6cb8841a702a79acc613209d70b04d0}"
@@ -59,7 +60,7 @@ CACHE="${CACHE_DIR:-${HERE}/build/cache}"
 DIST_DIR="${REPO}/dist"
 PKG="${WORK_DIR}/pkg"
 FNPACK="${FNPACK:-$(command -v fnpack || echo "${HOME}/.local/bin/fnpack")}"
-RELEASE_URL="https://github.com/${UPSTREAM_REPO}/releases/download/${UPSTREAM_TAG}"
+RELEASE_BASE="https://github.com/${UPSTREAM_REPO}/releases/download"
 
 log() { echo "==> $*"; }
 die() { echo "ERROR: $*" >&2; exit 1; }
@@ -82,19 +83,26 @@ fetch() {  # fetch URL DEST SHA256
 }
 
 # ---- 上游 release 的校验值 -----------------------------------------------------
-log "checksums of the ${UPSTREAM_TAG} release"
-curl -fsSL --retry 3 -o "${CACHE}/SHA256SUMS-${UPSTREAM_TAG}.txt" "${RELEASE_URL}/SHA256SUMS.txt"
-sum_of() { awk -v f="$1" '$2==f {print $1}' "${CACHE}/SHA256SUMS-${UPSTREAM_TAG}.txt"; }
-CONTROL_SHA="$(sum_of "${CONTROL_ASSET}")"
-[ -n "${CONTROL_SHA}" ] || die "${CONTROL_ASSET} is not listed in SHA256SUMS.txt of ${UPSTREAM_TAG}"
-fetch "${RELEASE_URL}/${CONTROL_ASSET}" "${CACHE}/${CONTROL_ASSET}" "${CONTROL_SHA}"
+fetch_release_asset() {
+    local tag="$1" asset="$2" sums="${CACHE}/SHA256SUMS-$1.txt" sha
+    if [ ! -s "${sums}" ]; then
+        log "checksums of the ${tag} release"
+        local staged
+        staged="$(mktemp "${CACHE}/SHA256SUMS-${tag}.XXXXXX")"
+        curl -fsSL --retry 3 -o "${staged}" "${RELEASE_BASE}/${tag}/SHA256SUMS.txt"
+        mv "${staged}" "${sums}"
+    fi
+    sha="$(awk -v f="$asset" '$2==f {print $1}' "${sums}")"
+    [ -n "${sha}" ] || die "${asset} is not listed in SHA256SUMS.txt of ${tag}"
+    fetch "${RELEASE_BASE}/${tag}/${asset}" "${CACHE}/${asset}" "${sha}"
+}
+fetch_release_asset "${UPSTREAM_TAG}" "${CONTROL_ASSET}"
 if [ "${VARIANT}" = cuda ]; then
-    ENGINE_SHA="$(sum_of "${ENGINE_ASSET}")"
-    [ -n "${ENGINE_SHA}" ] || die "${ENGINE_ASSET} is not listed in SHA256SUMS.txt of ${UPSTREAM_TAG}"
-    fetch "${RELEASE_URL}/${ENGINE_ASSET}" "${CACHE}/${ENGINE_ASSET}" "${ENGINE_SHA}"
-    INKLING_SHA="$(sum_of "${INKLING_ASSET}")"
-    [ -n "${INKLING_SHA}" ] || die "${INKLING_ASSET} is not listed in SHA256SUMS.txt of ${UPSTREAM_TAG}"
-    fetch "${RELEASE_URL}/${INKLING_ASSET}" "${CACHE}/${INKLING_ASSET}" "${INKLING_SHA}"
+    fetch_release_asset "${ENGINE_TAG}" "${ENGINE_ASSET}"
+    fetch_release_asset "${ENGINE_TAG}" "${INKLING_ASSET}"
+    fetch_release_asset "${ENGINE_TAG}" "${LING32_ASSET}"
+    fetch_release_asset v0.2.26 "${QWEN4_ASSET}"
+    fetch_release_asset v0.2.21 "${HY4_ASSET}"
 fi
 NODE_TGZ="node-v${NODE_VERSION}-linux-x64.tar.gz"
 fetch "https://nodejs.org/dist/v${NODE_VERSION}/${NODE_TGZ}" "${CACHE}/${NODE_TGZ}" "${NODE_SHA256}"
@@ -155,13 +163,20 @@ fi
 # 放在 shape-bundle/<形状>/<包文件夹>/，launch.sh 启动时装到 <components>/shapes/<形状>/engine/<包文件夹>/（Control 在那里找）。
 # 文件夹名和 Control 的 updater.folder_name 一样：<版本>-<平台>-<后端>[-<变体>]。
 SHAPES="${APP}/shape-bundle"
+bundle_cuda_shape() {
+    local shape="$1" asset="$2" stage="${WORK_DIR}/stage/$1" version
+    log "${shape} engine (upstream release)"
+    mkdir -p "${stage}" "${SHAPES}/${shape}"
+    tar -xzf "${CACHE}/${asset}" -C "${stage}"
+    version="$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "${stage}/engine-component.json" | head -1)"
+    [ -n "${version}" ] || die "${asset} has no component version"
+    mv "${stage}" "${SHAPES}/${shape}/${version}-linux-x86_64-cuda-cuda13"
+}
 if [ "${VARIANT}" = cuda ]; then
-    log "Inkling-2-Mini engine (upstream release)"
-    ITMP="${WORK_DIR}/stage/inkling"; rm -rf "${ITMP}"; mkdir -p "${ITMP}"
-    tar -xzf "${CACHE}/${INKLING_ASSET}" -C "${ITMP}"
-    IVER="$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "${ITMP}/engine-component.json" | head -1)"
-    mkdir -p "${SHAPES}/inkling2"
-    mv "${ITMP}" "${SHAPES}/inkling2/${IVER}-linux-x86_64-cuda-cuda13"
+    bundle_cuda_shape inkling2 "${INKLING_ASSET}"
+    bundle_cuda_shape ling32 "${LING32_ASSET}"
+    bundle_cuda_shape q4_lite "${QWEN4_ASSET}"
+    bundle_cuda_shape hy4 "${HY4_ASSET}"
 elif [ -n "${INKLING_COMPONENT:-}" ]; then
     INKLING_COMPONENT="$(cd "${INKLING_COMPONENT}" && pwd)"
     log "Inkling-2-Mini engine (${INKLING_COMPONENT})"
@@ -172,8 +187,7 @@ elif [ -n "${INKLING_COMPONENT:-}" ]; then
 else
     log "NOTE: no INKLING_COMPONENT: this package carries no Inkling-2-Mini engine"
 fi
-# Tencent Hy4-Flash 的引擎（strata-hy4）：上游 0.2.22 的发布里没有它的包（NVIDIA 的也没有），gfx906 版带 gfx906/build-engine.sh 编的
-# （HY4_COMPONENT 指向它，没有就不带）。
+# gfx906 版用本地编译的 Hy4-Flash 引擎，HY4_COMPONENT 指向组件目录。
 if [ "${VARIANT}" = gfx906 ] && [ -n "${HY4_COMPONENT:-}" ]; then
     HY4_COMPONENT="$(cd "${HY4_COMPONENT}" && pwd)"
     log "Hy4-Flash engine (${HY4_COMPONENT})"

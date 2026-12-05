@@ -1,8 +1,8 @@
 diff --git a/server/native-control.mjs b/server/native-control.mjs
-index 86accb6..78ee854 100644
+index 3243d29..6f66b10 100644
 --- a/server/native-control.mjs
 +++ b/server/native-control.mjs
-@@ -93,7 +93,7 @@ export function createNativeControl({directory,requests=()=>[],changed=()=>{},sp
+@@ -127,7 +127,7 @@ export function createNativeControl({directory,requests=()=>[],changed=()=>{},sp
   /* Preferred model server port (#6475): defaults to automatic (18500+ range) and suppresses fallback probing of port 8080 so Strata does not collide with Spring Boot or other local services. */
   function modelPort(){
    const value=preferences.modelPort;
@@ -11,7 +11,7 @@ index 86accb6..78ee854 100644
   }
   function saveModelPort(port){
    if(port!==null&&!validModelPort(port))throw new Error('Choose a port between 1024 and 65535, or leave it empty for automatic.');
-@@ -702,9 +702,13 @@ return {summary:result.summary??'Deleted',removed:result.plan?.gb??null};}
+@@ -880,9 +880,13 @@ return {summary:result.summary??(customRow?'Removed from Strata. Your model file
    if(job.state!=='running'){await unload(id);return;}
    if(instance.profile)await control.stop(instance.profile).catch(()=>{});else await stopProcess(proc);instance.status='error';instance.error='Loading took more than five minutes. Check the engine log and free memory.';throw new Error(instance.error);
   }
