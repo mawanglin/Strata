@@ -22,7 +22,7 @@
 | Python 3.12 + 全部依赖（numpy、jinja2、Pillow …）+ 模型处理工具（自带 `strata-gguf-py`） | 上游 Terminal 包 `strata-control-0.1.74.2`（核对 SHA-256） | 在 |
 | 推理引擎 + CUDA 13 运行库（cudart、cuBLAS、cuBLASLt）+ GPU 图片读取器 | 上游 `v0.2.25` 的 CUDA 引擎 0.1.73（核对 SHA-256） | 在 |
 | DeepSeek V4.1 | **不再支持**：上游从 0.2.14 起去掉了它（`docs/DEEPSEEK41.md`：0.2.13 是最后一个能跑它的版本）。0.2.13-cob.* 的包能跑，见下面的历史记录 | 不在 |
-| 模型专用引擎 | CUDA 版带 Qwen4-35B-A3B（0.1.74）、Ling-3.2-Air、Inkling-2-Mini（均为 0.1.73）和 Tencent Hy4-Flash（0.1.67）。gfx906 版可带本地编译的 Inkling-2-Mini、Hy4-Flash 组件。 | 在 |
+| 模型专用引擎 | CUDA 版带 Qwen4-35B-A3B（0.1.74）、Ling-3.2-Air、Inkling-2-Mini（均为 0.1.73）和 Tencent Hy4-Flash（0.1.67）。gfx906 版带本地编译的 Qwen4 GGUF、Inkling-2-Mini 和 Hy4-Flash。 | 在 |
 | 网页端口的认证反向代理 | `app/bin/proxy.mjs`（Node 标准库，无第三方依赖） | 在 |
 | **NVIDIA 驱动的内核模块** | 飞牛应用中心的 `Nvidia-Driver-580` | **不在**：内核模块不可能放进应用包 |
 | **`libcuda.so.1`、`libnvidia-ml.so.1`** | 同上 | **不在**：它们必须和内核模块**同一个版本**，打进包里一旦驱动升级就会对不上。运行时只把这几个库做成符号链接放进应用自己的一个目录（`var/hostlibs`），再加进 `LD_LIBRARY_PATH`，不会把宿主机别的库带进来 |
@@ -376,6 +376,8 @@ sudo /var/apps/strata/target/bin/strata --help
 
 从 `0.2.27-cob.2` 起，FPK 里的同内容、同权限引擎动态库以硬链接保存。各引擎保留自己的文件路径和组件清单。首次安装或升级时，随包安装的引擎也会用 Control 的去重逻辑复用组件目录里已校验的文件。文件系统不支持硬链接时保留独立副本。
 
+gfx906 的 `0.2.27-cob.3` 增加 Qwen4-35B-A3B GGUF 引擎。模型页提供 Unsloth 的 GGUF 量化。命令行可用 `--family qwen4-35b-a3b --model UD-IQ3_XXS` 指定社区在 Radeon VII 验证过的量化。Compact、Balanced 和 Ultra 使用独立的 `.strata` 程序，gfx906 包未包含该程序。模型文件在安装模型时另外下载。
+
 ```bash
 packaging/fnos/build.sh                          # CUDA 版：dist/strata_<版本>_amd64.fpk
 BUILD_NUMBER=3 packaging/fnos/build.sh
@@ -383,13 +385,17 @@ BUILD_NUMBER=3 packaging/fnos/build.sh
 # gfx906 版：先在有 Docker 的 x86_64 Linux 上编主引擎 0.1.73。
 ENGINE_COMMIT=5fc48465d8f7 PKGVER=0.1.73 INKLING=0 HY4=0 \
     packaging/fnos/gfx906/build-engine-docker.sh /path/to/work-main
+# Qwen4 GGUF 的专用引擎，使用 q4_lite 几何。
+ENGINE_COMMIT=v0.2.27 PKGVER=0.1.74 SHAPE=q4_lite INKLING=0 HY4=0 \
+    packaging/fnos/gfx906/build-engine-docker.sh /path/to/work-qwen4
 # 专用引擎沿用 0.1.69 源码和移植补丁，在另一个目录编译。
 APT_MIRROR=http://mirrors.ustc.edu.cn PIP_MIRROR=https://mirrors.cloud.tencent.com/pypi/simple \
     packaging/fnos/gfx906/build-engine-docker.sh /path/to/work-shapes
 # 再打 fpk：dist/strata-gfx906_<版本>_amd64.fpk
-VARIANT=gfx906 ENGINE_COMPONENT=/path/to/work-main/out/components/engine/0.1.73-linux-x86_64-hip-gfx906 \
+BUILD_NUMBER=3 VARIANT=gfx906 ENGINE_COMPONENT=/path/to/work-main/out/components/engine/0.1.73-linux-x86_64-hip-gfx906 \
     INKLING_COMPONENT=/path/to/work-shapes/out/components/shapes/inkling2/engine/0.1.69-linux-x86_64-hip-gfx906 \
-    HY4_COMPONENT=/path/to/work-shapes/out/components/shapes/hy4/engine/0.1.69-linux-x86_64-hip-gfx906 packaging/fnos/build.sh
+    HY4_COMPONENT=/path/to/work-shapes/out/components/shapes/hy4/engine/0.1.69-linux-x86_64-hip-gfx906 \
+    QWEN4_COMPONENT=/path/to/work-qwen4/out/components/shapes/q4_lite/engine/0.1.74-linux-x86_64-hip-gfx906 packaging/fnos/build.sh
 ```
 
 `build.sh` 需要 Node 24.12+、python3、curl、`fnpack`（`~/.local/bin/fnpack` 或 `FNPACK=`）、网络，每个变体的工作目录约 3 GB（`packaging/fnos/build/<变体>/`，下载缓存共用 `packaging/fnos/build/cache/`）。版本号形如 `0.2.27-cob.1`（上游版本加本地小版本）。`UPSTREAM_TAG` 决定网页宿主源码和 Control 的下载来源，`ENGINE_TAG` 决定 CUDA 主引擎、Inkling 和 Ling 的下载来源。脚本按每个组件所属的 release 核对 SHA-256。换上游版本时也要核对 `fnos/manifest` 的版本和打包补丁。gfx906 的引擎由 `ENGINE_COMPONENT`、`INKLING_COMPONENT` 和 `HY4_COMPONENT` 指定。

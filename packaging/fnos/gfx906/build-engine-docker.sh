@@ -8,7 +8,7 @@
 #
 # 源码：默认用本仓库里上游 release 引擎的那个提交（ENGINE_COMMIT），git archive 到 <工作目录>/src；
 # 在没有本仓库的机器上运行时，先把 src.tar 放进工作目录（SRC_TAR=<工作目录>/src.tar）。
-# 环境：ENGINE_COMMIT、PKGVER、ROCM_VERSION、IMAGE（默认 ubuntu:22.04）、JOBS、APT_MIRROR、PIP_MIRROR、INKLING、HY4
+# 环境：ENGINE_COMMIT、PKGVER、ROCM_VERSION、IMAGE（默认 ubuntu:22.04）、JOBS、APT_MIRROR、PIP_MIRROR、INKLING、HY4、SHAPE
 
 set -euo pipefail
 WORK="$(mkdir -p "${1:?usage: build-engine-docker.sh <work dir>}" && cd "$1" && pwd)"
@@ -24,7 +24,7 @@ if [ -n "${SRC_TAR:-}" ]; then
     tar -xf "${SRC_TAR}" -C "${WORK}/src"
 else
     git -C "${HERE}" archive "${ENGINE_COMMIT}" | tar -x -C "${WORK}/src"
-    ENGINE_COMMIT="$(git -C "${HERE}" rev-parse "${ENGINE_COMMIT}")"
+    ENGINE_COMMIT="$(git -C "${HERE}" rev-parse "${ENGINE_COMMIT}^{commit}")"
 fi
 # 没有 .git 的源码树：build id 写进 BUILD_ID（CMakeLists.txt 读它）
 printf '%s\n' "${ENGINE_COMMIT:0:9}" > "${WORK}/src/BUILD_ID"
@@ -34,9 +34,11 @@ if ! [ "${HERE}/patches" -ef "${WORK}/patches" ]; then rm -rf "${WORK}/patches";
 if ! [ "${HERE}/hy4" -ef "${WORK}/hy4" ]; then rm -rf "${WORK}/hy4"; mkdir -p "${WORK}/hy4"; [ -d "${HERE}/hy4" ] && cp -r "${HERE}/hy4/." "${WORK}/hy4/"; fi   # strata-hy4 的单独 CMake
 
 ${SUDO} docker run --rm -v "${WORK}:/work" -e PKGVER="${PKGVER}" -e COMMIT="${ENGINE_COMMIT}" \
-    -e INKLING="${INKLING:-1}" -e HY4="${HY4:-1}" \
+    -e INKLING="${INKLING:-1}" -e HY4="${HY4:-1}" -e SHAPE="${SHAPE:-}" \
     ${ROCM_VERSION:+-e ROCM_VERSION="${ROCM_VERSION}"} ${JOBS:+-e JOBS="${JOBS}"} ${APT_MIRROR:+-e APT_MIRROR="${APT_MIRROR}"} ${PIP_MIRROR:+-e PIP_MIRROR="${PIP_MIRROR}"} \
     "${IMAGE}" bash /work/build-engine.sh
 # 容器里是 root：把产物交还给调用者
 [ -n "${SUDO}" ] && ${SUDO} chown -R "$(id -u):$(id -g)" "${WORK}/out" || true
-ls -d "${WORK}"/out/components/engine/*/
+COMPONENT_OUT="${WORK}/out/components"
+[ -z "${SHAPE:-}" ] || COMPONENT_OUT="${COMPONENT_OUT}/shapes/${SHAPE}"
+ls -d "${COMPONENT_OUT}"/engine/*/

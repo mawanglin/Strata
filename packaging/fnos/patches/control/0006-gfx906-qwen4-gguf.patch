@@ -1,0 +1,84 @@
+diff --git a/setup.py b/setup.py
+index 6167b41..a88a814 100644
+--- a/setup.py
++++ b/setup.py
+@@ -11345,7 +11345,7 @@ def qwen4_gguf_urls(role: str, build: str | None = None) -> list:
+         listed = (src.get("files") or {}).get(name)
+         if listed:
+             out += [listed] if isinstance(listed, str) else list(listed)
+-    out.append(f"https://huggingface.co/{qwen4_family.GGUF_REPO}/resolve/{qwen4_family.GGUF_REVISION or 'main'}/{remote}")
++    out.append(f"{hf_endpoint()}/{qwen4_family.GGUF_REPO}/resolve/{qwen4_family.GGUF_REVISION or 'main'}/{remote}")
+     return out
+
+
+@@ -11910,6 +11910,11 @@ def install_qwen4(a, family, gpu, hip, amd, cuda_tk, multi, port, ram, adopted):
+     model = a.model
+     if model and model not in qwen4_family.ALL_BUILDS:
+         fail(f"{fam['title']} has no {a.model} model file", "choose: " + ", ".join(qwen4_family.ALL_BUILDS))
++    if qwen4_fit.fnos_gfx906_gguf(backend, (gpu or {}).get("arch")):
++        own_dir = getattr(a, "gguf_dir", None)
++        model = model or (qwen4_family.build_of_gguf_file(own_dir) if own_dir else None) or "UD-IQ3_XXS"
++        if not qwen4_family.is_gguf_build(model):
++            fail("the fnOS gfx906 Qwen4 engine runs GGUF builds", "choose: " + ", ".join(qwen4_family.GGUF_BUILDS))
+     if not model:                                      # the build: asked (the recommended one is the default), or the recommended one with --yes
+         if a.yes or getattr(a, "gguf_dir", None):
+             model = rec["build"] if not getattr(a, "gguf_dir", None) else (qwen4_family.build_of_file(a.gguf_dir) or qwen4_family.build_of_gguf_file(a.gguf_dir) or rec["build"])
+diff --git a/strata_control/qwen4_fit.py b/strata_control/qwen4_fit.py
+index d63fb74..6b81d58 100644
+--- a/strata_control/qwen4_fit.py
++++ b/strata_control/qwen4_fit.py
+@@ -14,6 +14,8 @@ marked ESTIMATE so a lane that measures can change one line.
+
+ from __future__ import annotations
+
++import os
++
+ GIB = 1 << 30
+ GIB_TO_GB = 1.073741824
+
+@@ -440,6 +442,12 @@ ENGINE_PICK = (
+ NOT_OFFERED_GFX = ("gfx1103", "gfx1150", "gfx1152")
+
+
++def fnos_gfx906_gguf(backend="hip", arch=None) -> bool:
++    """The fnOS gfx906 package carries the GGUF program for this geometry."""
++    name = str(arch or "").split(":")[0].lower()
++    return backend == "hip" and name in ("", "gfx906") and os.environ.get("STRATA_FPK_QWEN4_GGUF") == "1"
++
++
+ def engine_pick(backend: str | None, arch=None) -> dict:
+     """The engine row of a card: `backend` ("cuda" / "hip" / "metal" / "sycl"), `arch` the NVIDIA compute capability (number) or the AMD gcnArchName ("gfx1100:sramecc-:xnack-").  Returns the row
+     plus "supported" (True when the model is offered on it) and "words"; an unknown card is {"key": "", "supported": False}."""
+@@ -452,6 +460,9 @@ def engine_pick(backend: str | None, arch=None) -> dict:
+         return {**row, "supported": True, "words": _level_words(row, str(arch or "sycl"))}
+     if be == "hip":
+         name = str(arch or "").split(":")[0].lower()
++        if fnos_gfx906_gguf(be, arch):
++            return {"key": "gfx906", "backend": "hip", "level": "compiled", "supported": True,
++                    "words": "gfx906: the fnOS package includes the Qwen4 GGUF engine"}
+         if name in NOT_OFFERED_GFX:
+             return {"key": "", "backend": "hip", "level": "unsupported", "supported": False, "words": f"{name}: smaller integrated Radeon cards are not offered Qwen4-35B-A3B in this release"}
+         for r in ENGINE_PICK:
+diff --git a/tools/strata_mcp.py b/tools/strata_mcp.py
+index 10974f1..0272a50 100644
+--- a/tools/strata_mcp.py
++++ b/tools/strata_mcp.py
+@@ -1995,7 +1995,7 @@ class Strata:
+         ram = (hw or {}).get("ram_gb")
+         usable = self.engine_gpus(hw)
+         vram = max((g["vram_gb"] for g in usable), default=0.0)
+-        from strata_control import fit_label
++        from strata_control import fit_label, qwen4_family, qwen4_fit
+         card_room = fit_label.card_room_gb(usable)
+         have = {c.stem[len("strata-"):] for c in self.configs()}
+         out = []
+@@ -2005,6 +2005,9 @@ class Strata:
+                 own = self.own_size(f, m)
+                 d = own or models[m]
+                 tag = (fd.get("tag", "") + m).lower()
++                if own and own.get("qwen4") and qwen4_fit.fnos_gfx906_gguf():
++                    if not qwen4_family.is_gguf_build(m) and tag not in have:
++                        continue
+                 if own and own.get("hy4"):              # Hy4-Flash: the GGUF builds only on an NVIDIA computer (or while installed), the `.strata` builds only with a source or files here
+                     if (own.get("gguf") and not self.hy4_gguf_visible(hw) and tag not in have) or (not own.get("gguf") and not self.hy4_visible()):
+                         continue

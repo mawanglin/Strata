@@ -81,6 +81,7 @@ for p in /work/patches/*.patch; do
     case "$(basename "$p")" in
         *-inkling-*) [ "${INKLING:-1}" = 1 ] || continue ;;
         *-hy4-*) [ "${HY4:-1}" = 1 ] || continue ;;
+        *-q4-lite-*) [ "${SHAPE:-}" = q4_lite ] || continue ;;
     esac
     log "patch $(basename "$p")"
     ( cd "${SRC}" && patch -p1 --forward --no-backup-if-mismatch < "$p" ) || { echo "patch does not apply: $p" >&2; exit 1; }
@@ -93,12 +94,21 @@ HIPDEFS=(-DCMAKE_HIP_COMPILER="${HP}/llvm/bin/clang++" -DCMAKE_HIP_COMPILER_ROCM
 mkdir -p "${OUT}"
 cd "${SRC}"
 
+. tools/packaging/shape_build.sh
+shape_setup "${SRC}"
+GEOMETRY=()
+SHAPE_PACKAGE=()
+if [ -n "${SHAPE:-}" ]; then
+    GEOMETRY+=("${shape_cmake}")
+    SHAPE_PACKAGE+=(--shape "${SHAPE}")
+fi
+
 log "engine (STRATA_HIP_GFX906, ${ARCH})"
 # Inkling-2-Mini 的引擎（strata-inkling）是单独的组件，不在主引擎包里；它的 CMake 在 STRATA_ENABLE_CUDA 开着时（gfx906 构建会打开它）
 # 直接找 nvcc，所以关掉。
 cmake -G Ninja -S engine -B "${OUT}/b" -DCMAKE_BUILD_TYPE=Release -DSTRATA_HIP_GFX906=ON -DCMAKE_HIP_ARCHITECTURES="${ARCH}" \
     -DSTRATA_BUILD_TESTS=OFF -DSTRATA_PORTABLE=ON -DSTRATA_BUILD_INKLING=OFF -DSTRATA_BUILD_INKLING2=OFF \
-    -DCMAKE_C_COMPILER="${HP}/llvm/bin/clang" -DCMAKE_CXX_COMPILER="${HP}/llvm/bin/clang++" "${HIPDEFS[@]}" \
+    -DCMAKE_C_COMPILER="${HP}/llvm/bin/clang" -DCMAKE_CXX_COMPILER="${HP}/llvm/bin/clang++" "${HIPDEFS[@]}" "${GEOMETRY[@]}" \
     "-DCMAKE_EXE_LINKER_FLAGS=-Wl,-rpath,'\$ORIGIN' -Wl,--enable-new-dtags" > "${OUT}/cfg.log" 2>&1 \
     || { tail -40 "${OUT}/cfg.log"; exit 1; }
 # -k 0：一个文件出错也继续编其余的，一次就能看到所有出错的地方
@@ -145,16 +155,21 @@ du -sh "${STAGE}" | sed 's/^/    stage: /'
 tail -n 1 "${OUT}/stage_tuning.log" | sed 's/^/    tuning: /'
 
 log "package"
-rm -rf "${OUT}/components"; mkdir -p "${OUT}/components/engine"
-"${PY}" tools/packaging/package_engine.py --src "${STAGE}" --backend hip --version "${PKGVER}" --out "${OUT}/components/engine" --arch "${ARCH}" \
+COMPONENT_OUT="${OUT}/components/engine"
+if [ -n "${SHAPE:-}" ]; then
+    LD_LIBRARY_PATH="${STAGE}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" shape_check "${STAGE}/strata"
+    COMPONENT_OUT="${OUT}/components/shapes/${SHAPE}/engine"
+fi
+rm -rf "${OUT}/components"; mkdir -p "${COMPONENT_OUT}"
+"${PY}" tools/packaging/package_engine.py --src "${STAGE}" --backend hip --version "${PKGVER}" --out "${COMPONENT_OUT}" --arch "${ARCH}" "${SHAPE_PACKAGE[@]}" \
     --variant gfx906 --platform linux-x86_64 --build-id "${COMMIT:0:12}+rocm${ROCM_VERSION}" --tree \
     --notes "AMD gfx906 (MI50 / MI60 / Radeon VII) build for the fnOS package: engine, CPU and GPU picture readers, ROCm ${ROCM_VERSION} from TheRock" \
     > "${OUT}/package.log" 2>&1 || { tail -40 "${OUT}/package.log"; exit 1; }
-for d in "${OUT}"/components/engine/*/; do
+for d in "${COMPONENT_OUT}"/*/; do
     "${PY}" tools/packaging/package_engine.py --verify "$d"
     "${PY}" tools/packaging/binary_deps.py "$d" | tail -5
 done
-log "done: $(ls -d "${OUT}"/components/engine/*/)"
+log "done: $(ls -d "${COMPONENT_OUT}"/*/)"
 
 # Inkling-2-Mini 的引擎（strata-inkling）：上游只发 NVIDIA 的包。它自带一个给 AMD RDNA 写的 HIP 后端（engine/src/inkling2/hip），
 # 归约都按 32 线程一组（__shfl_xor(v, m, 32)），没有 WMMA 的卡走普通路径，hipBLASLt 运行时才加载、没有就不用，所以按 gfx906 编它。

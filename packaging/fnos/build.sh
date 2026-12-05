@@ -17,9 +17,10 @@
 # 环境变量：
 #   UPSTREAM_TAG   上游 release 标签（默认 v0.2.27）；界面源码取这个标签的 app/host
 #   CONTROL_ASSET / ENGINE_ASSET / NODE_VERSION  见下面的默认值，换版本时连同校验值一起改
-#   BUILD_NUMBER   版本号里的本地小版本（默认 2，形如 0.2.27-cob.2）
+#   BUILD_NUMBER   版本号里的本地小版本（默认 2，随包带 gfx906 Qwen4 时默认 3）
 #   VARIANT        cuda（默认）| gfx906
 #   ENGINE_COMPONENT  gfx906 必填：编好的引擎组件目录
+#   QWEN4_COMPONENT   gfx906 的 Qwen4 GGUF 引擎组件目录（q4_lite）
 #   WORK_DIR       工作目录（默认 packaging/fnos/build/<变体>/）；下载缓存在 packaging/fnos/build/cache/（CACHE_DIR）
 
 set -euo pipefail
@@ -198,6 +199,18 @@ if [ "${VARIANT}" = gfx906 ] && [ -n "${HY4_COMPONENT:-}" ]; then
 elif [ "${VARIANT}" = gfx906 ]; then
     log "NOTE: no HY4_COMPONENT: this package carries no Hy4-Flash engine"
 fi
+if [ "${VARIANT}" = gfx906 ] && [ -n "${QWEN4_COMPONENT:-}" ]; then
+    QWEN4_COMPONENT="$(cd "${QWEN4_COMPONENT}" && pwd)"
+    log "Qwen4 GGUF engine (${QWEN4_COMPONENT})"
+    QWEN4_MANIFEST="${QWEN4_COMPONENT}/engine-component.json"
+    grep -q '"id": *"strata-q4-lite"' "${QWEN4_MANIFEST}" &&
+        grep -q '"backend": *"hip"' "${QWEN4_MANIFEST}" &&
+        grep -q '"gfx906"' "${QWEN4_MANIFEST}" ||
+        die "${QWEN4_COMPONENT} is not a HIP gfx906 strata-q4-lite component"
+    [ "$("${QWEN4_COMPONENT}/strata" --geometry)" = q4_lite ] || die "the Qwen4 component has the wrong geometry"
+    mkdir -p "${SHAPES}/q4_lite"
+    cp -a "${QWEN4_COMPONENT}" "${SHAPES}/q4_lite/$(basename "${QWEN4_COMPONENT}")"
+fi
 for d in "${SHAPES}"/*/*/; do
     [ -d "${d}" ] || continue
     "${PY}" -I "${REPO}/tools/packaging/package_engine.py" --verify "${d%/}" >/dev/null || die "the bundled shape engine ${d} fails its own hash check"
@@ -236,6 +249,12 @@ ICON_SRC="${HOSTSRC}/app/host/public/icon-512.png"
     "64:${PKG}/app/ui/images/icon_64.png" "256:${PKG}/app/ui/images/icon_256.png"
 chmod +x "${PKG}"/cmd/* "${PKG}"/app/bin/launch.sh "${PKG}"/app/bin/strata
 # 这个包是哪个变体：launch.sh 读它决定显卡厂商、引擎后端，以及要不要链接宿主机的 NVIDIA 驱动库。
+QWEN4_GGUF=0
+DEFAULT_BUILD_NUMBER=2
+if [ "${VARIANT}" = gfx906 ] && [ -n "${QWEN4_COMPONENT:-}" ]; then
+    QWEN4_GGUF=1
+    DEFAULT_BUILD_NUMBER=3
+fi
 cat > "${PKG}/app/bin/variant.env" <<VENV
 STRATA_FPK_VARIANT=${VARIANT}
 STRATA_FPK_GPU_VENDOR=${GPU_VENDOR}
@@ -244,6 +263,7 @@ STRATA_FPK_OTHER_APP=${OTHER_APP}
 STRATA_FPK_OTHER_SHARE=${OTHER_SHARE}
 STRATA_FPK_APPNAME=${APPNAME}
 STRATA_FPK_SHARE=${SHARE}
+STRATA_FPK_QWEN4_GGUF=${QWEN4_GGUF}
 VENV
 
 NODE_FULL="$("${APP}/node/bin/node" --version)"
@@ -264,7 +284,7 @@ done
 # fnos/manifest 里是上游版本；构建加上本地小版本，每次重建都是一次升级。
 BASE_VERSION="$(sed -n 's/^version *= *//p' "${PKG}/manifest")"
 [ "${BASE_VERSION}" = "${APP_VERSION}" ] || log "NOTE: manifest base version ${BASE_VERSION} differs from the host's ${APP_VERSION}"
-VERSION="${BASE_VERSION}-cob.${BUILD_NUMBER:-2}"
+VERSION="${BASE_VERSION}-cob.${BUILD_NUMBER:-${DEFAULT_BUILD_NUMBER}}"
 sed -i "s/^version .*/version               = ${VERSION}/" "${PKG}/manifest"
 if grep -rq "@[A-Z_]*@" "${PKG}/manifest" "${PKG}/app/ui" "${PKG}/config" "${PKG}/wizard"; then
     die "unreplaced placeholder left in the package"
