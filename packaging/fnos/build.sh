@@ -15,9 +15,9 @@
 # gfx906 版连 ROCm 运行库和 rocBLAS 内核都在引擎组件里，只需要内核的 amdgpu 驱动。
 #
 # 环境变量：
-#   UPSTREAM_TAG   上游 release 标签（默认 v0.2.22）；界面源码取这个标签的 app/host
+#   UPSTREAM_TAG   上游 release 标签（默认 v0.2.27）；界面源码取这个标签的 app/host
 #   CONTROL_ASSET / ENGINE_ASSET / NODE_VERSION  见下面的默认值，换版本时连同校验值一起改
-#   BUILD_NUMBER   版本号里的本地小版本（默认 1，形如 0.2.22-cob.1）
+#   BUILD_NUMBER   版本号里的本地小版本（默认 2，形如 0.2.27-cob.2）
 #   VARIANT        cuda（默认）| gfx906
 #   ENGINE_COMPONENT  gfx906 必填：编好的引擎组件目录
 #   WORK_DIR       工作目录（默认 packaging/fnos/build/<变体>/）；下载缓存在 packaging/fnos/build/cache/（CACHE_DIR）
@@ -264,23 +264,36 @@ done
 # fnos/manifest 里是上游版本；构建加上本地小版本，每次重建都是一次升级。
 BASE_VERSION="$(sed -n 's/^version *= *//p' "${PKG}/manifest")"
 [ "${BASE_VERSION}" = "${APP_VERSION}" ] || log "NOTE: manifest base version ${BASE_VERSION} differs from the host's ${APP_VERSION}"
-VERSION="${BASE_VERSION}-cob.${BUILD_NUMBER:-1}"
+VERSION="${BASE_VERSION}-cob.${BUILD_NUMBER:-2}"
 sed -i "s/^version .*/version               = ${VERSION}/" "${PKG}/manifest"
 if grep -rq "@[A-Z_]*@" "${PKG}/manifest" "${PKG}/app/ui" "${PKG}/config" "${PKG}/wizard"; then
     die "unreplaced placeholder left in the package"
 fi
 
 # ---- fnpack ---------------------------------------------------------------------------
-log "fnpack build ($(du -sh "${PKG}" | cut -f1) staged)"
-(cd "${PKG}" && "${FNPACK}" build)
-FPK="$(ls "${PKG}"/*.fpk | head -n 1)"
+# fnpack 校验骨架并生成外层 FPK 文件，但其 app.tgz 会重复写入硬链接的内容。
+# 让 fnpack 处理元数据，再以 tar 写入完整的应用和 fnpack 放在 app.tgz 内的 config/。
+log "fnpack metadata"
+FNPACK_STAGE="${WORK_DIR}/stage/fnpack"
+mkdir -p "${FNPACK_STAGE}/app"
+cp -a "${PKG}"/{cmd,config,wizard,manifest,ICON.PNG,ICON_256.PNG} "${FNPACK_STAGE}/"
+cp -a "${APP}/ui" "${FNPACK_STAGE}/app/"
+(cd "${FNPACK_STAGE}" && "${FNPACK}" build)
+FPK="${FNPACK_STAGE}/${APPNAME}.fpk"
+[ -s "${FPK}" ] || die "fnpack did not create ${APPNAME}.fpk"
 OUT="${DIST_DIR}/${APPNAME}_${VERSION}_amd64.fpk"
 
-# 网页端口的防火墙服务文件（config/resource 的 port-config）：fnpack 不收包根目录里多出来的文件，
-# 所以加进做好的 fpk；manifest 的校验值只覆盖 app.tgz。
-FPK_ROOT="${PKG}/.fpk-root"
-rm -rf "${FPK_ROOT}" && mkdir -p "${FPK_ROOT}"
+FPK_ROOT="${WORK_DIR}/stage/fpk-root"
+mkdir -p "${FPK_ROOT}"
 tar -xzf "${FPK}" -C "${FPK_ROOT}"
+"${PY}" -I "${HERE}/tools/dedupe-libs.py" "${APP}"
+log "packing app.tgz with hard links"
+entries=("${APP}"/*)
+tar -czf "${FPK_ROOT}/app.tgz" -C "${APP}" "${entries[@]##*/}" -C "${PKG}" config
+checksum="$(md5sum "${FPK_ROOT}/app.tgz")"
+sed -i "s/^checksum *=.*/checksum              = ${checksum%% *}/" "${FPK_ROOT}/manifest"
+grep -q "^checksum *= *${checksum%% *}$" "${FPK_ROOT}/manifest" || die "fnpack manifest has no checksum field"
+# fnpack 省略包根目录里的防火墙服务文件（config/resource 的 port-config），在这里加回。
 cat > "${FPK_ROOT}/${APPNAME}.sc" <<SC
 [${APPNAME}]
 title="${DISPLAY_NAME}"
@@ -289,5 +302,5 @@ port_forward="no"
 dst.ports="${DEFAULT_PORT}/tcp"
 SC
 (cd "${FPK_ROOT}" && tar -czf "${OUT}" $(ls -A))   # 成员名和 fnpack 的一致
-rm -rf "${FPK_ROOT}" "${FPK}"
+rm -rf "${FPK_ROOT}" "${FNPACK_STAGE}"
 log "done: ${OUT} ($(stat -c %s "${OUT}" | numfmt --to=iec))"

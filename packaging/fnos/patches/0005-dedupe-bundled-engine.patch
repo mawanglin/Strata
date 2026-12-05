@@ -1,0 +1,22 @@
+diff --git a/server/index.mjs b/server/index.mjs
+index 9ccc107..90fdab3 100644
+--- a/server/index.mjs
++++ b/server/index.mjs
+@@ -183,6 +183,17 @@ function shellState() {
+ const bundledEngine = control && !process.env.STRATA_NO_BUNDLED_ENGINE
+   ? installBundledEngine({ bundleDir: process.env.STRATA_ENGINE_BUNDLE_DIR || resolve(HERE, '..', '..', 'engine-bundle'), components: componentsDirectory(), log: line => console.log(line) })
+   : Promise.resolve({ action: 'none' });
++const dedupeFpkEngine = process.env.STRATA_FPK_DEDUPE_ENGINE;
++if (dedupeFpkEngine) {
++  bundledEngine.then(result => {
++    if (!['installed', 'repaired'].includes(result.action) || !result.folder) return;
++    const python = resolve(process.env.STRATA_CONTROL_DIR, 'python', 'bin', 'python3');
++    execFile(python, [dedupeFpkEngine, result.folder, componentsDirectory()], (error, stdout) => {
++      if (error) console.warn('Could not deduplicate the bundled fnOS engine:', error.message);
++      else if (stdout.trim()) console.log(stdout.trim());
++    });
++  }, () => {});
++}
+ const engineBundleDir = process.env.STRATA_ENGINE_BUNDLE_DIR || resolve(HERE, '..', '..', 'engine-bundle');
+ /* An update from a per-GPU installer leaves its engine-bundle behind; it goes only when the same engine is complete in the store (sizes and hashes). */
+ cleanupAfterInstall(bundledEngine, { bundleDir: engineBundleDir, components: componentsDirectory() });

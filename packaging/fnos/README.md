@@ -374,9 +374,11 @@ sudo /var/apps/strata/target/bin/strata --help
 
 ## 构建
 
+从 `0.2.27-cob.2` 起，FPK 里的同内容、同权限引擎动态库以硬链接保存。各引擎保留自己的文件路径和组件清单。首次安装或升级时，随包安装的引擎也会用 Control 的去重逻辑复用组件目录里已校验的文件。文件系统不支持硬链接时保留独立副本。
+
 ```bash
 packaging/fnos/build.sh                          # CUDA 版：dist/strata_<版本>_amd64.fpk
-BUILD_NUMBER=2 packaging/fnos/build.sh
+BUILD_NUMBER=3 packaging/fnos/build.sh
 
 # gfx906 版：先在有 Docker 的 x86_64 Linux 上编主引擎 0.1.73。
 ENGINE_COMMIT=5fc48465d8f7 PKGVER=0.1.73 INKLING=0 HY4=0 \
