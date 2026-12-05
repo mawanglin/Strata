@@ -12,6 +12,7 @@
 # 环境：ROCM_VERSION、ROCM_INDEX、PKGVER（引擎版本）、COMMIT（源码提交，写进 build id）、JOBS、
 #       PIP_MIRROR（可选，如 https://mirrors.cloud.tencent.com/pypi/simple：PyPI 在国内常超时；只用于构建工具，ROCm 仍从 AMD 的索引装）
 #       APT_MIRROR（可选，如 http://mirrors.ustc.edu.cn：Ubuntu 官方源在国内很慢；基础镜像没有 CA 证书，要用 http）
+#       INKLING=0、HY4=0 分别跳过对应的模型专用引擎和源码补丁
 
 set -euo pipefail
 ROCM_VERSION="${ROCM_VERSION:-7.14.0a20260612}"
@@ -74,9 +75,13 @@ CORE="${SP}/_rocm_sdk_core"
 ls "${LIBW}/lib/rocblas/library/" | grep -q "${ARCH}" || ls "${LIBW}/lib/rocblas/library/${ARCH}" >/dev/null || { echo "rocBLAS has no ${ARCH} kernels" >&2; exit 1; }
 echo "    HP=${HP}"; echo "    LIBW=${LIBW}"; echo "    CORE=${CORE}"
 
-# 本包对引擎源码的补丁（packaging/fnos/gfx906/patches，由 build-engine-docker.sh 放到 /work/patches；0.1.69 起没有）
+# 本包对引擎源码的补丁（build-engine-docker.sh 放到 /work/patches）。
 for p in /work/patches/*.patch; do
     [ -e "$p" ] || continue
+    case "$(basename "$p")" in
+        *-inkling-*) [ "${INKLING:-1}" = 1 ] || continue ;;
+        *-hy4-*) [ "${HY4:-1}" = 1 ] || continue ;;
+    esac
     log "patch $(basename "$p")"
     ( cd "${SRC}" && patch -p1 --forward --no-backup-if-mismatch < "$p" ) || { echo "patch does not apply: $p" >&2; exit 1; }
 done

@@ -378,14 +378,16 @@ sudo /var/apps/strata/target/bin/strata --help
 packaging/fnos/build.sh                          # CUDA 版：dist/strata_<版本>_amd64.fpk
 BUILD_NUMBER=2 packaging/fnos/build.sh
 
-# gfx906 版：先在有 docker 的 x86_64 Linux（比如飞牛本机）编引擎。在飞牛上一次完整流程（装系统包、下载 ROCm wheel、编译、打包）实测约 17 分钟，
-# 但那次引擎是在之前失败的编译上增量编译的，从零编译的时间没单独测
+# gfx906 版：先在有 Docker 的 x86_64 Linux 上编主引擎 0.1.73。
+ENGINE_COMMIT=5fc48465d8f7 PKGVER=0.1.73 INKLING=0 HY4=0 \
+    packaging/fnos/gfx906/build-engine-docker.sh /path/to/work-main
+# 专用引擎沿用 0.1.69 源码和移植补丁，在另一个目录编译。
 APT_MIRROR=http://mirrors.ustc.edu.cn PIP_MIRROR=https://mirrors.cloud.tencent.com/pypi/simple \
-    packaging/fnos/gfx906/build-engine-docker.sh /path/to/work
+    packaging/fnos/gfx906/build-engine-docker.sh /path/to/work-shapes
 # 再打 fpk：dist/strata-gfx906_<版本>_amd64.fpk
-VARIANT=gfx906 ENGINE_COMPONENT=/path/to/work/out/components/engine/0.1.69-linux-x86_64-hip-gfx906 \
-    INKLING_COMPONENT=/path/to/work/out/components/shapes/inkling2/engine/0.1.69-linux-x86_64-hip-gfx906 \
-    HY4_COMPONENT=/path/to/work/out/components/shapes/hy4/engine/0.1.69-linux-x86_64-hip-gfx906 packaging/fnos/build.sh
+VARIANT=gfx906 ENGINE_COMPONENT=/path/to/work-main/out/components/engine/0.1.73-linux-x86_64-hip-gfx906 \
+    INKLING_COMPONENT=/path/to/work-shapes/out/components/shapes/inkling2/engine/0.1.69-linux-x86_64-hip-gfx906 \
+    HY4_COMPONENT=/path/to/work-shapes/out/components/shapes/hy4/engine/0.1.69-linux-x86_64-hip-gfx906 packaging/fnos/build.sh
 ```
 
 `build.sh` 需要 Node 24.12+、python3、curl、`fnpack`（`~/.local/bin/fnpack` 或 `FNPACK=`）、网络，每个变体的工作目录约 3 GB（`packaging/fnos/build/<变体>/`，下载缓存共用 `packaging/fnos/build/cache/`）。版本号形如 `0.2.27-cob.1`（上游版本加本地小版本）。`UPSTREAM_TAG` 决定网页宿主源码和 Control 的下载来源，`ENGINE_TAG` 决定 CUDA 主引擎、Inkling 和 Ling 的下载来源。脚本按每个组件所属的 release 核对 SHA-256。换上游版本时也要核对 `fnos/manifest` 的版本和打包补丁。gfx906 的引擎由 `ENGINE_COMPONENT`、`INKLING_COMPONENT` 和 `HY4_COMPONENT` 指定。
