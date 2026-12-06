@@ -41,11 +41,17 @@ ok "a llama.cpp link that still points somewhere: kept" $([ -L "${T}/i/third_par
 
 SHP="$(awk '/^if \[ "\$\{1:-\}" != exec \] && \[ -d "\$\{APPDEST\}\/shape-bundle" \]; then/{f=1} f{print} f&&/^fi$/{exit}' "${L}")"
 [ -n "${SHP}" ] || { echo "FAIL the shape-bundle block was not found"; exit 1; }
-shp() { APPDEST="${T}/app" STRATA_COMPONENTS_DIR="${T}/c" bash -c "log(){ :; }; set -- $1; ${SHP}"; }
+DED="$(awk '/^dedupe_installed_shape\(\) \{/{f=1} f{print} f&&/^\}$/{exit}' "${L}")"
+[ -n "${DED}" ] || { echo "FAIL the dedupe_installed_shape function was not found"; exit 1; }
+# 假的 Control Python：记下要去重的文件夹，代替 dedupe-engine.py
+fake_python() { mkdir -p "${T}/app/control/python/bin"; printf '#!/bin/sh\necho "$2" >> "%s/dedupe.log"\n' "${T}" > "${T}/app/control/python/bin/python3"; chmod +x "${T}/app/control/python/bin/python3"; }
+shp() { APPDEST="${T}/app" STRATA_COMPONENTS_DIR="${T}/c" STRATA_FPK_DEDUPE_ENGINE=/x bash -c "log(){ :; }; ${DED}
+set -- $1; ${SHP}"; }
 P=0.1.69-linux-x86_64-hip-gfx906
-rm -rf "${T}/app" "${T}/c"; mkdir -p "${T}/app/shape-bundle/inkling2/${P}"; echo m1 > "${T}/app/shape-bundle/inkling2/${P}/engine-component.json"; echo x > "${T}/app/shape-bundle/inkling2/${P}/strata-inkling"
+rm -rf "${T}/app" "${T}/c" "${T}/dedupe.log"; mkdir -p "${T}/app/shape-bundle/inkling2/${P}"; fake_python; echo m1 > "${T}/app/shape-bundle/inkling2/${P}/engine-component.json"; echo x > "${T}/app/shape-bundle/inkling2/${P}/strata-inkling"
 shp ""
 ok "shape engine installed in components/shapes/inkling2/engine" $([ -f "${T}/c/shapes/inkling2/engine/${P}/strata-inkling" ] && echo 0 || echo 1)
+ok "the installed shape engine is deduplicated once" $([ -f "${T}/c/shapes/inkling2/engine/${P}/.fpk-libs-deduped" ] && [ "$(wc -l < "${T}/dedupe.log")" = 1 ] && echo 0 || echo 1)
 ok "the bundled copy is removed after install" $([ ! -e "${T}/app/shape-bundle/inkling2/${P}" ] && echo 0 || echo 1)
 mkdir -p "${T}/app/shape-bundle/inkling2/${P}"; echo m2 > "${T}/app/shape-bundle/inkling2/${P}/engine-component.json"; echo y > "${T}/app/shape-bundle/inkling2/${P}/strata-inkling"
 shp "exec"
