@@ -1,5 +1,5 @@
 appname               = @APPNAME@
-version               = 0.2.27
+version               = 0.2.28
 display_name          = @DISPLAY_NAME@
 desc                  = @DESC@
 platform              = x86

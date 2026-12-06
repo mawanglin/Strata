@@ -2,14 +2,6 @@ diff --git a/setup.py b/setup.py
 index 6167b41..a88a814 100644
 --- a/setup.py
 +++ b/setup.py
-@@ -11345,7 +11345,7 @@ def qwen4_gguf_urls(role: str, build: str | None = None) -> list:
-         listed = (src.get("files") or {}).get(name)
-         if listed:
-             out += [listed] if isinstance(listed, str) else list(listed)
--    out.append(f"https://huggingface.co/{qwen4_family.GGUF_REPO}/resolve/{qwen4_family.GGUF_REVISION or 'main'}/{remote}")
-+    out.append(f"{hf_endpoint()}/{qwen4_family.GGUF_REPO}/resolve/{qwen4_family.GGUF_REVISION or 'main'}/{remote}")
-     return out
-
 
 @@ -11910,6 +11910,11 @@ def install_qwen4(a, family, gpu, hip, amd, cuda_tk, multi, port, ram, adopted):
      model = a.model

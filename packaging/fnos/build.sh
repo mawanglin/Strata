@@ -9,16 +9,18 @@
 # out/components/engine/<版本>-linux-x86_64-hip-gfx906/。
 #
 # 需要：Node 24.12+（构建界面用）、python3、curl、tar、fnpack（在 PATH 或 ~/.local/bin，或用 FNPACK=… 指定）、网络。
-# 运行时全部来自上游 release（逐个核对 SHA-256）：Terminal 包（自带 Python 和依赖）、CUDA13 引擎包
-# （自带 cudart / cuBLAS）、Node 运行时；界面从本仓库的 release 标签源码构建。
+# Terminal 包和默认 CUDA 13 引擎包来自上游 release，Node 运行时来自 nodejs.org，逐个核对 SHA-256。
+# 也可提供从源码编译的主引擎和 Qwen4 组件。界面从本仓库的 release 标签源码构建。
 # CUDA 版包里没有的只有 NVIDIA 驱动的用户态库 libcuda（必须和宿主机内核模块同版本，运行时从宿主机链接）；
 # gfx906 版连 ROCm 运行库和 rocBLAS 内核都在引擎组件里，只需要内核的 amdgpu 驱动。
 #
 # 环境变量：
-#   UPSTREAM_TAG   上游 release 标签（默认 v0.2.27）；界面源码取这个标签的 app/host
+#   UPSTREAM_TAG   上游 release 标签（默认 v0.2.28）
+#   HOST_REF       构建网页界面的 Git ref（自定义 UPSTREAM_TAG 时默认使用该标签）
 #   CONTROL_ASSET / ENGINE_ASSET / NODE_VERSION  见下面的默认值，换版本时连同校验值一起改
-#   BUILD_NUMBER   版本号里的本地小版本（默认 2，随包带 gfx906 Qwen4 时默认 3）
+#   BUILD_NUMBER   版本号里的本地小版本（默认 1）
 #   VARIANT        cuda（默认）| gfx906
+#   CUDA_ENGINE_COMPONENT / CUDA_QWEN4_COMPONENT  可指定本地编译的 CUDA 13 主引擎 / Qwen4 组件目录
 #   ENGINE_COMPONENT  gfx906 必填：编好的引擎组件目录
 #   QWEN4_COMPONENT   gfx906 的 Qwen4 GGUF 引擎组件目录（q4_lite）
 #   WORK_DIR       工作目录（默认 packaging/fnos/build/<变体>/）；下载缓存在 packaging/fnos/build/cache/（CACHE_DIR）
@@ -26,13 +28,14 @@
 set -euo pipefail
 
 UPSTREAM_REPO="${UPSTREAM_REPO:-Niko1221/Strata}"
-UPSTREAM_TAG="${UPSTREAM_TAG:-v0.2.27}"
-CONTROL_ASSET="${CONTROL_ASSET:-strata-control-0.1.74.2-linux-x86_64.tar.gz}"
+HOST_REF="${HOST_REF:-${UPSTREAM_TAG:-209be8e612f987e3f1ccb76f74e2dd16368106eb}}"
+UPSTREAM_TAG="${UPSTREAM_TAG:-v0.2.28}"
+CONTROL_ASSET="${CONTROL_ASSET:-strata-control-0.1.75.2-linux-x86_64.tar.gz}"
 ENGINE_TAG="${ENGINE_TAG:-v0.2.25}"
 ENGINE_ASSET="${ENGINE_ASSET:-strata-engine-0.1.73-linux-x86_64-cuda-cuda13.tar.gz}"
 INKLING_ASSET="${INKLING_ASSET:-strata-inkling-0.1.73-linux-x86_64-cuda-cuda13.tar.gz}"
 LING32_ASSET="strata-ling32-0.1.73-linux-x86_64-cuda-cuda13.tar.gz"
-QWEN4_ASSET="strata-q4-lite-0.1.74-linux-x86_64-cuda-cuda13.tar.gz"
+QWEN4_ASSET="strata-q4-lite-0.1.75.1-linux-x86_64-cuda-cuda13.tar.gz"
 HY4_ASSET="strata-hy4-0.1.67-linux-x86_64-cuda-cuda13.tar.gz"
 NODE_VERSION="${NODE_VERSION:-24.12.0}"
 # nodejs.org 的 SHASUMS256.txt 里 v24.12.0 linux-x64 的值（和 apps/desktop/scripts/fetch-node.sh 记录的一致）。
@@ -75,18 +78,22 @@ rm -rf "${PKG}" "${WORK_DIR}/stage"
 mkdir -p "${PKG}" "${WORK_DIR}/stage"
 
 fetch() {  # fetch URL DEST SHA256
-    local url="$1" dest="$2" sha="$3"
+    local url="$1" dest="$2" sha="$3" staged
     if [ -f "${dest}" ] && echo "${sha}  ${dest}" | sha256sum -c --status; then return 0; fi
     log "downloading $(basename "${dest}")"
-    curl -fL --retry 3 --connect-timeout 20 -o "${dest}.part" "${url}"
-    echo "${sha}  ${dest}.part" | sha256sum -c --status || { rm -f "${dest}.part"; die "SHA-256 mismatch: $(basename "${dest}")"; }
-    mv "${dest}.part" "${dest}"
+    staged="$(mktemp "${dest}.part.XXXXXX")"
+    if ! curl -fL --retry 3 --connect-timeout 20 -o "${staged}" "${url}"; then
+        rm -f "${staged}"
+        die "download failed: $(basename "${dest}")"
+    fi
+    echo "${sha}  ${staged}" | sha256sum -c --status || { rm -f "${staged}"; die "SHA-256 mismatch: $(basename "${dest}")"; }
+    mv "${staged}" "${dest}"
 }
 
 # ---- 上游 release 的校验值 -----------------------------------------------------
 fetch_release_asset() {
     local tag="$1" asset="$2" sums="${CACHE}/SHA256SUMS-$1.txt" sha
-    if [ ! -s "${sums}" ]; then
+    if [ ! -s "${sums}" ] || ! awk -v f="$asset" '$2==f {found=1} END {exit !found}' "${sums}"; then
         log "checksums of the ${tag} release"
         local staged
         staged="$(mktemp "${CACHE}/SHA256SUMS-${tag}.XXXXXX")"
@@ -99,10 +106,10 @@ fetch_release_asset() {
 }
 fetch_release_asset "${UPSTREAM_TAG}" "${CONTROL_ASSET}"
 if [ "${VARIANT}" = cuda ]; then
-    fetch_release_asset "${ENGINE_TAG}" "${ENGINE_ASSET}"
+    [ -n "${CUDA_ENGINE_COMPONENT:-}" ] || fetch_release_asset "${ENGINE_TAG}" "${ENGINE_ASSET}"
     fetch_release_asset "${ENGINE_TAG}" "${INKLING_ASSET}"
     fetch_release_asset "${ENGINE_TAG}" "${LING32_ASSET}"
-    fetch_release_asset v0.2.26 "${QWEN4_ASSET}"
+    [ -n "${CUDA_QWEN4_COMPONENT:-}" ] || fetch_release_asset v0.2.28 "${QWEN4_ASSET}"
     fetch_release_asset v0.2.21 "${HY4_ASSET}"
 fi
 NODE_TGZ="node-v${NODE_VERSION}-linux-x64.tar.gz"
@@ -138,12 +145,31 @@ done
 
 # ---- 引擎 ------------------------------------------------------------------------
 # 宿主按 <引擎目录>/<包文件夹>/engine-component.json 找；文件夹名和 package_engine.py 的一致。
+stage_cuda_component() {
+    local component="$1" asset="$2" stage="$3" id="$4" manifest
+    mkdir -p "${stage}"
+    if [ -z "${component}" ]; then
+        log "${asset} (upstream release)"
+        tar -xzf "${CACHE}/${asset}" -C "${stage}"
+        return
+    fi
+    log "${id} (${component})"
+    manifest="${component}/engine-component.json"
+    [ -f "${manifest}" ] &&
+        grep -q "\"id\": *\"${id}\"" "${manifest}" &&
+        grep -q '"backend": *"cuda"' "${manifest}" &&
+        grep -q '"platform": *"linux-x86_64"' "${manifest}" &&
+        grep -q '"variant": *"cuda13"' "${manifest}" ||
+        die "${component} is not a Linux x86_64 CUDA 13 ${id} component"
+    cp -a "${component}/." "${stage}/"
+    "${PY}" -I "${REPO}/tools/packaging/package_engine.py" --verify "${stage}" >/dev/null ||
+        die "the CUDA component ${component} fails its own hash check"
+}
 if [ "${VARIANT}" = cuda ]; then
-    log "CUDA engine (upstream release)"
     ENGINE_TMP="${WORK_DIR}/stage/engine"
-    mkdir -p "${ENGINE_TMP}"
-    tar -xzf "${CACHE}/${ENGINE_ASSET}" -C "${ENGINE_TMP}"
+    stage_cuda_component "${CUDA_ENGINE_COMPONENT:-}" "${ENGINE_ASSET}" "${ENGINE_TMP}" strata-engine
     ENGINE_VERSION="$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "${ENGINE_TMP}/engine-component.json" | head -1)"
+    [ -n "${ENGINE_VERSION}" ] || die "the CUDA engine has no component version"
     ENGINE_DIR="${APP}/engine-bundle/${ENGINE_VERSION}-linux-x86_64-cuda-cuda13"
     mkdir -p "$(dirname "${ENGINE_DIR}")"
     mv "${ENGINE_TMP}" "${ENGINE_DIR}"
@@ -165,10 +191,9 @@ fi
 # 文件夹名和 Control 的 updater.folder_name 一样：<版本>-<平台>-<后端>[-<变体>]。
 SHAPES="${APP}/shape-bundle"
 bundle_cuda_shape() {
-    local shape="$1" asset="$2" stage="${WORK_DIR}/stage/$1" version
-    log "${shape} engine (upstream release)"
-    mkdir -p "${stage}" "${SHAPES}/${shape}"
-    tar -xzf "${CACHE}/${asset}" -C "${stage}"
+    local shape="$1" asset="$2" component="${3:-}" stage="${WORK_DIR}/stage/$1" version
+    mkdir -p "${SHAPES}/${shape}"
+    stage_cuda_component "${component}" "${asset}" "${stage}" "strata-${shape//_/-}"
     version="$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "${stage}/engine-component.json" | head -1)"
     [ -n "${version}" ] || die "${asset} has no component version"
     mv "${stage}" "${SHAPES}/${shape}/${version}-linux-x86_64-cuda-cuda13"
@@ -176,7 +201,7 @@ bundle_cuda_shape() {
 if [ "${VARIANT}" = cuda ]; then
     bundle_cuda_shape inkling2 "${INKLING_ASSET}"
     bundle_cuda_shape ling32 "${LING32_ASSET}"
-    bundle_cuda_shape q4_lite "${QWEN4_ASSET}"
+    bundle_cuda_shape q4_lite "${QWEN4_ASSET}" "${CUDA_QWEN4_COMPONENT:-}"
     bundle_cuda_shape hy4 "${HY4_ASSET}"
 elif [ -n "${INKLING_COMPONENT:-}" ]; then
     INKLING_COMPONENT="$(cd "${INKLING_COMPONENT}" && pwd)"
@@ -217,10 +242,10 @@ for d in "${SHAPES}"/*/*/; do
 done
 
 # ---- 宿主（Node）和界面 -------------------------------------------------------------
-log "App Host + UI from ${UPSTREAM_TAG}"
+log "App Host + UI from ${HOST_REF}"
 HOSTSRC="${WORK_DIR}/stage/hostsrc"
 mkdir -p "${HOSTSRC}"
-( cd "${REPO}" && git archive "${UPSTREAM_TAG}" app/host ) | tar -x -C "${HOSTSRC}"
+( cd "${REPO}" && git archive "${HOST_REF}" app/host ) | tar -x -C "${HOSTSRC}"
 # 本包的补丁（packaging/fnos/patches）：对上游源码打上才构建；打不上就失败，换上游版本时要重新做补丁。
 for p in "${HERE}"/patches/*.patch; do
     [ -e "${p}" ] || continue
@@ -250,10 +275,8 @@ ICON_SRC="${HOSTSRC}/app/host/public/icon-512.png"
 chmod +x "${PKG}"/cmd/* "${PKG}"/app/bin/launch.sh "${PKG}"/app/bin/strata
 # 这个包是哪个变体：launch.sh 读它决定显卡厂商、引擎后端，以及要不要链接宿主机的 NVIDIA 驱动库。
 QWEN4_GGUF=0
-DEFAULT_BUILD_NUMBER=2
 if [ "${VARIANT}" = gfx906 ] && [ -n "${QWEN4_COMPONENT:-}" ]; then
     QWEN4_GGUF=1
-    DEFAULT_BUILD_NUMBER=3
 fi
 cat > "${PKG}/app/bin/variant.env" <<VENV
 STRATA_FPK_VARIANT=${VARIANT}
@@ -284,7 +307,7 @@ done
 # fnos/manifest 里是上游版本；构建加上本地小版本，每次重建都是一次升级。
 BASE_VERSION="$(sed -n 's/^version *= *//p' "${PKG}/manifest")"
 [ "${BASE_VERSION}" = "${APP_VERSION}" ] || log "NOTE: manifest base version ${BASE_VERSION} differs from the host's ${APP_VERSION}"
-VERSION="${BASE_VERSION}-cob.${BUILD_NUMBER:-${DEFAULT_BUILD_NUMBER}}"
+VERSION="${BASE_VERSION}-cob.${BUILD_NUMBER:-1}"
 sed -i "s/^version .*/version               = ${VERSION}/" "${PKG}/manifest"
 if grep -rq "@[A-Z_]*@" "${PKG}/manifest" "${PKG}/app/ui" "${PKG}/config" "${PKG}/wizard"; then
     die "unreplaced placeholder left in the package"
