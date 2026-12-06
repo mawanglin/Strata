@@ -1,3 +1,29 @@
+diff --git a/engine/src/inkling2/hip/ink_hip_backend.hip.cpp b/engine/src/inkling2/hip/ink_hip_backend.hip.cpp
+index e924c79..fc8a8ce 100644
+--- a/engine/src/inkling2/hip/ink_hip_backend.hip.cpp
++++ b/engine/src/inkling2/hip/ink_hip_backend.hip.cpp
+@@ -1212,6 +1212,9 @@ public:
+         blaslt_.warmup(mem_info_.is_uma, stream_);
+         // M >= 8 unlocks hipBLASLt for B=8 DSpark verify, DSpark 3L drafter, and c=8..64 batching!
+         blaslt_min_m_ = 8;
++        // fnOS package (gfx906 through rocBLAS): small batches (the drafter's verify windows) stay on the native kernels; measured on an MI50,
++        // 32 / 64 / 128 read prompts equally fast (packaging/fnos/README.md). STRATA_HIPBLASLT_MIN_M still sets it.
++        if (blaslt_.is_rocblas()) blaslt_min_m_ = 64;
+         if (const char* ev = std::getenv("STRATA_HIPBLASLT_MIN_M")) {
+             const int v = std::atoi(ev);
+             if (v >= 1) blaslt_min_m_ = v;
+@@ -1219,6 +1222,9 @@ public:
+         // Fused zero-DRAM-write 2-launch INT8/FP16 WMMA Grouped-MoE beats unpack-once on both R9700 & Strix Halo
+         // (10x less memory traffic, 300x fewer launches!). Keep unpack-once env-tunable via STRATA_HIPBLASLT_MOE_MIN_B.
+         blaslt_moe_min_b_ = 999999;
++        // fnOS package (gfx906 through rocBLAS): the native grouped-expert kernels have no WMMA there, so the unpack-once FP16 expert GEMM is on
++        // from this many rows of a batch (measured on an MI50: packaging/fnos/README.md); STRATA_HIPBLASLT_MOE_MIN_B still sets it.
++        if (blaslt_.is_rocblas()) blaslt_moe_min_b_ = 64;
+         if (const char* ev = std::getenv("STRATA_HIPBLASLT_MOE_MIN_B")) {
+             const int v = std::atoi(ev);
+             if (v >= 16) blaslt_moe_min_b_ = v;
+diff --git a/engine/src/inkling2/hip/ink_hip_blaslt.hpp b/engine/src/inkling2/hip/ink_hip_blaslt.hpp
+index ab4947c..507aad6 100644
 --- a/engine/src/inkling2/hip/ink_hip_blaslt.hpp
 +++ b/engine/src/inkling2/hip/ink_hip_blaslt.hpp
 @@ -10,6 +10,9 @@
@@ -18,7 +44,7 @@
  #endif
  
  namespace strata::inkling2::hip {
-@@ -52,6 +56,14 @@
+@@ -52,6 +56,14 @@ public:
  
      bool init(bool is_uma, strata::hip_uma::AmdGen gen) noexcept {
          release();
@@ -33,7 +59,7 @@
          if (gen == strata::hip_uma::AmdGen::Rdna2 || gen == strata::hip_uma::AmdGen::Unknown) {
              return false;
          }
-@@ -124,6 +136,7 @@
+@@ -124,6 +136,7 @@ public:
      }
  
      bool ready() const noexcept { return ready_; }
@@ -41,7 +67,7 @@
  
      // One-time warmup inside backend init(): pays the ~600ms lazy Tensile library load at startup
      // instead of the user's first prompt TTFT, and pre-caches common trunk (M, N, K) shapes!
-@@ -151,6 +164,7 @@
+@@ -151,6 +164,7 @@ public:
                   const void* W_nk, const void* X_mk, void* Y_mn,
                   int M, int N, int K, hipStream_t stream, float alpha = 1.0f) noexcept {
          if (!ready_ || M <= 0 || N <= 0 || K <= 0) return false;
@@ -49,7 +75,7 @@
          const PlanKey key{in_type, out_type, M, N, K};
          auto it = cache_.find(key);
          if (it == cache_.end()) {
-@@ -191,6 +205,9 @@
+@@ -191,6 +205,9 @@ public:
      }
  
      void release() noexcept {
@@ -59,7 +85,7 @@
          for (auto& kv : cache_) {
              const auto& cp = kv.second;
              if (cp.ad && fn_ml_destroy_) fn_ml_destroy_(cp.ad);
-@@ -216,6 +233,84 @@
+@@ -216,6 +233,84 @@ public:
      }
  
  private:
@@ -144,7 +170,7 @@
      struct PlanKey {
          int in_type, out_type, M, N, K;
          bool operator==(const PlanKey& o) const noexcept {
-@@ -286,6 +381,7 @@
+@@ -286,6 +381,7 @@ private:
                                        const void*, const void*, void*, void*, void*, const DynBlasLtAlgo*,
                                        void*, size_t, hipStream_t);
  
@@ -152,25 +178,3 @@
      void* lib_ = nullptr;
      void* handle_ = nullptr;
      void* pref_ = nullptr;
---- a/engine/src/inkling2/hip/ink_hip_backend.hip.cpp
-+++ b/engine/src/inkling2/hip/ink_hip_backend.hip.cpp
-@@ -745,6 +745,9 @@
-         blaslt_.warmup(mem_info_.is_uma, stream_);
-         // M >= 8 unlocks hipBLASLt for B=8 DSpark verify, DSpark 3L drafter, and c=8..64 batching!
-         blaslt_min_m_ = 8;
-+        // fnOS package (gfx906 through rocBLAS): small batches (the drafter's verify windows) stay on the native kernels; measured on an MI50,
-+        // 32 / 64 / 128 read prompts equally fast (packaging/fnos/README.md). STRATA_HIPBLASLT_MIN_M still sets it.
-+        if (blaslt_.is_rocblas()) blaslt_min_m_ = 64;
-         if (const char* ev = std::getenv("STRATA_HIPBLASLT_MIN_M")) {
-             const int v = std::atoi(ev);
-             if (v >= 1) blaslt_min_m_ = v;
-@@ -752,6 +755,9 @@
-         // Fused zero-DRAM-write 2-launch INT8/FP16 WMMA Grouped-MoE beats unpack-once on both R9700 & Strix Halo
-         // (10x less memory traffic, 300x fewer launches!). Keep unpack-once env-tunable via STRATA_HIPBLASLT_MOE_MIN_B.
-         blaslt_moe_min_b_ = 999999;
-+        // fnOS package (gfx906 through rocBLAS): the native grouped-expert kernels have no WMMA there, so the unpack-once FP16 expert GEMM is on
-+        // from this many rows of a batch (measured on an MI50: packaging/fnos/README.md); STRATA_HIPBLASLT_MOE_MIN_B still sets it.
-+        if (blaslt_.is_rocblas()) blaslt_moe_min_b_ = 64;
-         if (const char* ev = std::getenv("STRATA_HIPBLASLT_MOE_MIN_B")) {
-             const int v = std::atoi(ev);
-             if (v >= 16) blaslt_moe_min_b_ = v;

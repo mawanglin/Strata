@@ -1,7 +1,8 @@
-diff -ru a/engine/src/inkling2/hip/ink_hip_backend.hip.cpp b/engine/src/inkling2/hip/ink_hip_backend.hip.cpp
+diff --git a/engine/src/inkling2/hip/ink_hip_backend.hip.cpp b/engine/src/inkling2/hip/ink_hip_backend.hip.cpp
+index fc8a8ce..262d618 100644
 --- a/engine/src/inkling2/hip/ink_hip_backend.hip.cpp
 +++ b/engine/src/inkling2/hip/ink_hip_backend.hip.cpp
-@@ -762,6 +762,9 @@
+@@ -1229,6 +1229,9 @@ public:
              const int v = std::atoi(ev);
              if (v >= 16) blaslt_moe_min_b_ = v;
          }
@@ -11,7 +12,7 @@ diff -ru a/engine/src/inkling2/hip/ink_hip_backend.hip.cpp b/engine/src/inkling2
          // RDNA4 (gfx120x) has true 2x-rate 16x16x32 iu8 WMMA; RDNA3/3.5 (gfx11xx) wins with double-buffered FP16 WMMA!
          use_i8_moe_wmma_ = (mem_info_.gen == AmdGen::Rdna4);
          if (const char* ev = std::getenv("STRATA_HIP_MOE_I8")) {
-@@ -1415,7 +1418,11 @@
+@@ -2419,7 +2422,11 @@ public:
          layer_all_ep2_.assign(c_.n_phys, true);
          layer_gu_class_.assign(c_.n_phys, 3);
          layer_dn_class_.assign(c_.n_phys, 3);
@@ -23,7 +24,7 @@ diff -ru a/engine/src/inkling2/hip/ink_hip_backend.hip.cpp b/engine/src/inkling2
              std::vector<GpuExpertDesc> tbl(c_.n_experts);
              std::vector<GpuExpertDesc> peer_tbl(ep2_active_ ? c_.n_experts : 0);
              bool all_gu_sk = true, all_gu_sf4 = true, all_gu_mx8 = true;
-@@ -1429,6 +1436,8 @@
+@@ -2436,6 +2443,8 @@ public:
                      d.dn_offset = dir[dir_idx].dn_offset;
                      d.gu_code = dir[dir_idx].gu_code_id;
                      d.dn_code = dir[dir_idx].dn_code_id;
@@ -32,7 +33,7 @@ diff -ru a/engine/src/inkling2/hip/ink_hip_backend.hip.cpp b/engine/src/inkling2
                      if (d.gu_code != CODE_SF4) all_gu_sf4 = false;
                      if (d.gu_code != CODE_MX8) all_gu_mx8 = false;
                      if (d.gu_code == CODE_SF4 || d.gu_code == CODE_MX8 || d.gu_code == CODE_GGUF_RAW) all_gu_sk = false;
-@@ -1452,6 +1461,15 @@
+@@ -2459,6 +2468,15 @@ public:
              }
              layer_gu_class_[il] = all_gu_sk ? 0 : (all_gu_sf4 ? 1 : (all_gu_mx8 ? 2 : 3));
              layer_dn_class_[il] = all_dn_sk ? 0 : (all_dn_sf4 ? 1 : (all_dn_mx8 ? 2 : 3));
@@ -48,9 +49,9 @@ diff -ru a/engine/src/inkling2/hip/ink_hip_backend.hip.cpp b/engine/src/inkling2
              h_layer_exps_[il] = tbl;
              if (!upload_raw(d_layer_exps_[il], tbl.data(), tbl.size() * sizeof(GpuExpertDesc), err)) return false;
              if (ep2_active_) {
-@@ -1464,6 +1482,15 @@
-                 if (!hip_ok(hipSetDevice(gpu0_id_), "hipSetDevice restore0 tbl", err)) return false;
-             }
+@@ -2477,6 +2495,15 @@ public:
+             std::fprintf(stderr, "[ink-hip] expert codec classes over %d layers: gate_up S_K %d / SF4 %d / MX8 %d / other (GGUF or mixed) %d; down S_K %d / SF4 %d / MX8 %d / other %d\n",
+                          (int)c_.n_phys, cg[0], cg[1], cg[2], cg[3], cd[0], cd[1], cd[2], cd[3]);
          }
 +        if (moe_tuned_) {
 +            int nt = 0;
@@ -64,77 +65,65 @@ diff -ru a/engine/src/inkling2/hip/ink_hip_backend.hip.cpp b/engine/src/inkling2
          if (ep2_active_) {
              std::fprintf(stderr,
                           "[ink-hip] Dual-GPU EP2 active: GPU%d (%s, %zu exp, %.2f GiB) + GPU%d (%s, %zu exp, %.2f GiB), RAM=%zu | split=%.2f p2p=%s\n",
-@@ -4241,14 +4268,33 @@
-                 }
-                 const GpuExpertDesc* d_exps = reinterpret_cast<const GpuExpertDesc*>(d_layer_exps_[ip].dev_ptr);
-                 pmark(6);
-+                const bool tuned_moe = moe_tuned_ && layer_moe_tuned_[ip];
-+                if (tuned_moe) {
-+                    for (int c = 0; c < 32; ++c) {
-+                        if ((layer_gu_codes_[ip] >> c) & 1u) {
-+                            (void)launch_moe_direct_w13_tuned(c, d_exps, tk_i, mlpf16, reinterpret_cast<half_t*>(sc_moe_act_.dev_ptr),
-+                                                              B, c_.top_k, D, c_.inter, c_.situ_beta, c_.situ_lb, stream_);
+@@ -10284,6 +10311,13 @@ private:
+                         r9700::k_r9700_moe_direct_w13_situ_nt<<<dim3((c_.inter + 3) / 4, B * c_.top_k), 256, 0, stream_>>>(
+                             d_exps, tk_i, mlpf16, reinterpret_cast<half_t*>(sc_moe_act_.dev_ptr),
+                             B, c_.top_k, D, c_.inter, c_.situ_beta, c_.situ_lb);
++                    } else if (moe_tuned_ && layer_moe_tuned_[ip]) {   // fnOS gfx906 patch 0003: one launch per expert code in this layer
++                        for (int c = 0; c < 32; ++c) {
++                            if ((layer_gu_codes_[ip] >> c) & 1u) {
++                                (void)launch_moe_direct_w13_tuned(c, d_exps, tk_i, mlpf16, reinterpret_cast<half_t*>(sc_moe_act_.dev_ptr),
++                                                                  B, c_.top_k, D, c_.inter, c_.situ_beta, c_.situ_lb, stream_);
++                            }
 +                        }
-+                    }
-+                } else {
-                 k_moe_direct_w13_situ<<<dim3((c_.inter + 3) / 4, B * c_.top_k), 256, 0, stream_>>>(
-                     d_exps, tk_i, mlpf16, reinterpret_cast<half_t*>(sc_moe_act_.dev_ptr),
-                     B, c_.top_k, D, c_.inter, c_.situ_beta, c_.situ_lb);
-+                }
-                 pmark(7);
-                 float* y_part = reinterpret_cast<float*>(sc_bucket_y_.dev_ptr);
-+                if (tuned_moe) {
-+                    for (int c = 0; c < 32; ++c) {
-+                        if ((layer_dn_codes_[ip] >> c) & 1u) {
-+                            (void)launch_moe_direct_w2_tuned(c, d_exps, tk_i, reinterpret_cast<const half_t*>(sc_moe_act_.dev_ptr),
-+                                                             y_part, B, c_.top_k, D, c_.inter, stream_);
+                     } else {
+                         k_moe_direct_w13_situ<<<dim3((c_.inter + 3) / 4, B * c_.top_k), 256, 0, stream_>>>(
+                             d_exps, tk_i, mlpf16, reinterpret_cast<half_t*>(sc_moe_act_.dev_ptr),
+@@ -10294,6 +10328,13 @@ private:
+                         r9700::k_r9700_moe_direct_w2_par_nt<<<dim3((D + 7) / 8, B * c_.top_k), 256, 0, stream_>>>(
+                             d_exps, tk_i, reinterpret_cast<const half_t*>(sc_moe_act_.dev_ptr),
+                             y_part, B, c_.top_k, D, c_.inter);
++                    } else if (moe_tuned_ && layer_moe_tuned_[ip]) {
++                        for (int c = 0; c < 32; ++c) {
++                            if ((layer_dn_codes_[ip] >> c) & 1u) {
++                                (void)launch_moe_direct_w2_tuned(c, d_exps, tk_i, reinterpret_cast<const half_t*>(sc_moe_act_.dev_ptr),
++                                                                 y_part, B, c_.top_k, D, c_.inter, stream_);
++                            }
 +                        }
-+                    }
-+                } else {
-                 k_moe_direct_w2_par<<<dim3((D + 7) / 8, B * c_.top_k), 256, 0, stream_>>>(
-                     d_exps, tk_i, reinterpret_cast<const half_t*>(sc_moe_act_.dev_ptr),
-                     y_part, B, c_.top_k, D, c_.inter);
-+                }
-                 if (visit == 0) dbg_hash(202, y_part, B, c_.top_k * D);
-                 if (all_distinct_slots && rec_slot < 0) {
-                     const size_t vstride = static_cast<size_t>(max_slots_) * 3u * static_cast<size_t>(D) * sizeof(uint16_t);
-@@ -5476,14 +5522,33 @@
-             if (use_direct_moe) {
-                 if (!fused_router_f16) k_f32_to_f16<<<(B * D + 255) / 256, 256, 0, stream_>>>(mlpin, mlpf16, B * D);
-                 pm(6);
-+                const bool tuned_moe = moe_tuned_ && layer_moe_tuned_[ip];
-+                if (tuned_moe) {
-+                    for (int c = 0; c < 32; ++c) {
-+                        if ((layer_gu_codes_[ip] >> c) & 1u) {
-+                            (void)launch_moe_direct_w13_tuned(c, d_exps, tk_i, mlpf16, reinterpret_cast<half_t*>(sc_moe_act_.dev_ptr),
-+                                                              B, c_.top_k, D, c_.inter, c_.situ_beta, c_.situ_lb, stream_);
+                     } else {
+                         k_moe_direct_w2_par<<<dim3((D + 7) / 8, B * c_.top_k), 256, 0, stream_>>>(
+                             d_exps, tk_i, reinterpret_cast<const half_t*>(sc_moe_act_.dev_ptr),
+@@ -12774,6 +12815,13 @@ private:
+                         r9700::k_r9700_moe_direct_w13_situ_nt<<<dim3((c_.inter + 3) / 4, B * c_.top_k), 256, 0, stream_>>>(
+                             d_exps, tk_i, mlpf16, reinterpret_cast<half_t*>(sc_moe_act_.dev_ptr),
+                             B, c_.top_k, D, c_.inter, c_.situ_beta, c_.situ_lb);
++                    } else if (moe_tuned_ && layer_moe_tuned_[ip]) {   // fnOS gfx906 patch 0003: one launch per expert code in this layer
++                        for (int c = 0; c < 32; ++c) {
++                            if ((layer_gu_codes_[ip] >> c) & 1u) {
++                                (void)launch_moe_direct_w13_tuned(c, d_exps, tk_i, mlpf16, reinterpret_cast<half_t*>(sc_moe_act_.dev_ptr),
++                                                                  B, c_.top_k, D, c_.inter, c_.situ_beta, c_.situ_lb, stream_);
++                            }
 +                        }
-+                    }
-+                } else {
-                 k_moe_direct_w13_situ<<<dim3((c_.inter + 3) / 4, B * c_.top_k), 256, 0, stream_>>>(
-                     d_exps, tk_i, mlpf16, reinterpret_cast<half_t*>(sc_moe_act_.dev_ptr),
-                     B, c_.top_k, D, c_.inter, c_.situ_beta, c_.situ_lb);
-+                }
-                 pm(7);
-                 float* y_part = reinterpret_cast<float*>(sc_bucket_y_.dev_ptr);
-+                if (tuned_moe) {
-+                    for (int c = 0; c < 32; ++c) {
-+                        if ((layer_dn_codes_[ip] >> c) & 1u) {
-+                            (void)launch_moe_direct_w2_tuned(c, d_exps, tk_i, reinterpret_cast<const half_t*>(sc_moe_act_.dev_ptr),
-+                                                             y_part, B, c_.top_k, D, c_.inter, stream_);
+                     } else {
+                         k_moe_direct_w13_situ<<<dim3((c_.inter + 3) / 4, B * c_.top_k), 256, 0, stream_>>>(
+                             d_exps, tk_i, mlpf16, reinterpret_cast<half_t*>(sc_moe_act_.dev_ptr),
+@@ -12784,6 +12832,13 @@ private:
+                         r9700::k_r9700_moe_direct_w2_par_nt<<<dim3((D + 7) / 8, B * c_.top_k), 256, 0, stream_>>>(
+                             d_exps, tk_i, reinterpret_cast<const half_t*>(sc_moe_act_.dev_ptr),
+                             y_part, B, c_.top_k, D, c_.inter);
++                    } else if (moe_tuned_ && layer_moe_tuned_[ip]) {
++                        for (int c = 0; c < 32; ++c) {
++                            if ((layer_dn_codes_[ip] >> c) & 1u) {
++                                (void)launch_moe_direct_w2_tuned(c, d_exps, tk_i, reinterpret_cast<const half_t*>(sc_moe_act_.dev_ptr),
++                                                                 y_part, B, c_.top_k, D, c_.inter, stream_);
++                            }
 +                        }
-+                    }
-+                } else {
-                 k_moe_direct_w2_par<<<dim3((D + 7) / 8, B * c_.top_k), 256, 0, stream_>>>(
-                     d_exps, tk_i, reinterpret_cast<const half_t*>(sc_moe_act_.dev_ptr),
-                     y_part, B, c_.top_k, D, c_.inter);
-+                }
-                 if (visit == 0) dbg_hash(202, y_part, B, c_.top_k * D);
-                 k_moe_direct_reduce<<<dim3((D + 255) / 256, B), 256, 0, stream_>>>(
-                     y_part, tk_w, moeout, B, c_.top_k, D);
-@@ -5865,6 +5930,10 @@
-     };
-     int blaslt_moe_min_b_ = 999999;
+                     } else {
+                         k_moe_direct_w2_par<<<dim3((D + 7) / 8, B * c_.top_k), 256, 0, stream_>>>(
+                             d_exps, tk_i, reinterpret_cast<const half_t*>(sc_moe_act_.dev_ptr),
+@@ -15298,6 +15353,10 @@ private:
+     int topup_maxb_ = 256;
+     bool topup_moe_on(int B) const { return topup_moe_ && B >= 64 && B <= topup_maxb_; }
      bool use_i8_moe_wmma_ = true;
 +    bool moe_tuned_ = false;          // fnOS gfx906 patch 0003: tuned decode direct-MoE kernels
 +    std::vector<uint32_t> layer_gu_codes_;  // per layer: bit c set when some expert's w13 uses code c (0 = not all on GPU)
@@ -142,11 +131,12 @@ diff -ru a/engine/src/inkling2/hip/ink_hip_backend.hip.cpp b/engine/src/inkling2
 +    std::vector<char> layer_moe_tuned_;     // per layer: every code is covered by the tuned kernels
      KvDtype default_kv_dtype_ = KvDtype::FP16;
      bool has_dspark_ = false;
-     int max_slots_ = 1;
-diff -ru a/engine/src/inkling2/hip/ink_hip_codecs.hip.h b/engine/src/inkling2/hip/ink_hip_codecs.hip.h
+     bool has_df2_ = false;                                   // DFlash 2 is the drafter (ink_hip_df2.hip.h)
+diff --git a/engine/src/inkling2/hip/ink_hip_codecs.hip.h b/engine/src/inkling2/hip/ink_hip_codecs.hip.h
+index 6c6a27e..d46b45d 100644
 --- a/engine/src/inkling2/hip/ink_hip_codecs.hip.h
 +++ b/engine/src/inkling2/hip/ink_hip_codecs.hip.h
-@@ -3267,6 +3267,317 @@
+@@ -3278,6 +3278,317 @@ __global__ void __launch_bounds__(256) k_moe_direct_w2_par(
      if (lane == 0) y_part[static_cast<size_t>(slot_k) * D + row] = yk;
  }
  

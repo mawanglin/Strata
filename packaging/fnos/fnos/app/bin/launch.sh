@@ -125,6 +125,9 @@ export STRATA_PACKAGED=1 STRATA_REAL_ENGINE=1 STRATA_NO_ACQUIRE=1 STRATA_NO_REPA
 # （packaging/fnos/patches/0001-gpu-vendor.patch），Control 也只选这一种后端。
 export STRATA_FPK_GPU_VENDOR STRATA_ENGINE_BACKEND="${STRATA_FPK_ENGINE_BACKEND}"
 export STRATA_FPK_QWEN4_GGUF="${STRATA_FPK_QWEN4_GGUF:-0}"
+# gfx906：Inkling 的 DFlash 2 草稿只有 wave32（RDNA）的 HIP 实现，MI50 用模型自带的 DSpark 草稿
+# （上游引擎留的开关；Control 见 patches/control/0007-gfx906-inkling-dspark.patch）。
+if [ "${STRATA_FPK_VARIANT}" = gfx906 ]; then export STRATA_INK_DRAFTER="${STRATA_INK_DRAFTER:-dspark}"; fi
 # 引擎、Control 都随 fpk 走，不在线更新（packaging/fnos/patches/0002-no-online-updates.patch）。
 # 模型、读图文件、DFlash2 草稿模型照常下载（它们不是程序）。
 export STRATA_FPK_NO_UPDATES=1

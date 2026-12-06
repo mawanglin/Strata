@@ -1,0 +1,31 @@
+--- a/serve/inkling_kind.py
++++ b/serve/inkling_kind.py
+@@ -43,11 +43,19 @@
+ _PROBES: dict = {}
+ 
+ 
++def fnos_dspark() -> bool:
++    """fnOS gfx906 package (STRATA_INK_DRAFTER=dspark, set by its launch.sh): DFlash 2 has no wave64 HIP port, so the drafter is the model's embedded DSpark."""
++    import os
++    return os.environ.get("STRATA_INK_DRAFTER", "").strip().lower() == "dspark"
++
++
+ def wants_drafter(cfg: dict) -> bool:
+     from strata_control import inkling_family
+     raw = cfg.get("drafting")
+     if raw is False:
+         return False
++    if fnos_dspark():
++        return str(raw if raw is not None else "").strip().lower() not in ("off", "none", "false", "0")
+     choice = str(raw if raw not in (None, "") else inkling_family.default_drafting(cfg.get("backend"))).strip().lower()
+     if choice == "auto":
+         # measured at the first start of this placement (strata_control/inkling_probe.py); no valid probe yet = off, and needs_drafting_probe() says so
+@@ -122,6 +130,8 @@
+ def drafter_args(cfg: dict, info: dict | None = None) -> list[str]:
+     """Drafting is DFlash 2 and nothing else (0.2.23): on only when dflash2.safetensors is beside the model (or STRATA_INK_DFLASH2 names it); without it, `--draft off`."""
+     from strata_control import inkling_family
++    if fnos_dspark():
++        return ["--draft", "dspark"] if wants_drafter(cfg) else ["--draft", "off"]
+     if not wants_drafter(cfg) or inkling_family.dflash2_sidecar(model_of(cfg)) is None:
+         return ["--draft", "off"]
+     out = ["--draft", inkling_family.DEFAULT_DRAFTER]

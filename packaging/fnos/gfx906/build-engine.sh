@@ -81,7 +81,6 @@ for p in /work/patches/*.patch; do
     case "$(basename "$p")" in
         *-inkling-*) [ "${INKLING:-1}" = 1 ] || continue ;;
         *-hy4-*) [ "${HY4:-1}" = 1 ] || continue ;;
-        *-q4-lite-*) [ "${SHAPE:-}" = q4_lite ] || continue ;;
     esac
     log "patch $(basename "$p")"
     ( cd "${SRC}" && patch -p1 --forward --no-backup-if-mismatch < "$p" ) || { echo "patch does not apply: $p" >&2; exit 1; }
@@ -200,6 +199,7 @@ EOJ
         || { tail -40 "${OUT}/collect-inkling.log"; exit 1; }
     cp "${OUT}/bi/strata-inkling" "${ISTAGE}/"
     for f in "${ISTAGE}"/*.so "${ISTAGE}"/*.so.*; do [ -f "$f" ] && [ ! -L "$f" ] && patchelf --set-rpath '$ORIGIN' "$f"; done
+    patchelf --set-rpath '$ORIGIN' "${ISTAGE}/strata-inkling"   # 0.1.75 起链接 OpenMP，CMake 会把 SDK 的 llvm/lib 写进 RUNPATH；只留 $ORIGIN
     IOUT="${OUT}/components/shapes/inkling2/engine"; mkdir -p "${IOUT}"
     "${PY}" tools/packaging/package_engine.py --src "${ISTAGE}" --backend hip --version "${PKGVER}" --out "${IOUT}" --arch "${ARCH}" \
         --variant gfx906 --platform linux-x86_64 --shape inkling2 --entrypoint strata-inkling --build-id "${COMMIT:0:12}+rocm${ROCM_VERSION}" --tree \
@@ -237,6 +237,7 @@ EOJ
         || { tail -40 "${OUT}/collect-hy4.log"; exit 1; }
     cp "${OUT}/bhy4/strata-hy4" "${HSTAGE}/"
     for f in "${HSTAGE}"/*.so "${HSTAGE}"/*.so.*; do [ -f "$f" ] && [ ! -L "$f" ] && patchelf --set-rpath '$ORIGIN' "$f"; done
+    patchelf --set-rpath '$ORIGIN' "${HSTAGE}/strata-hy4"   # 0.1.75 起链接 OpenMP，CMake 会把 SDK 的 llvm/lib 写进 RUNPATH；只留 $ORIGIN
     HOUT="${OUT}/components/shapes/hy4/engine"; mkdir -p "${HOUT}"
     "${PY}" tools/packaging/package_engine.py --src "${HSTAGE}" --backend hip --version "${PKGVER}" --out "${HOUT}" --arch "${ARCH}" \
         --variant gfx906 --platform linux-x86_64 --shape hy4 --entrypoint strata-hy4 --build-id "${COMMIT:0:12}+rocm${ROCM_VERSION}" --tree \

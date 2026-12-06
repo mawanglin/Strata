@@ -20,9 +20,9 @@
 | 网页界面和宿主（Node 服务） | 上游 `main` 的 `209be8e61`（0.2.28）的 `app/host`，构建时用 `npm ci && vite build` 重新构建 | 在 |
 | Node 24.12.0 | nodejs.org 官方包（核对 SHA-256） | 在 |
 | Python 3.12 + 全部依赖（numpy、jinja2、Pillow …）+ 模型处理工具（自带 `strata-gguf-py`） | 上游 Terminal 包 `strata-control-0.1.75.2`（核对 SHA-256） | 在 |
-| 推理引擎 + GPU 运行库 + 图片读取器 | 主引擎可从 `v0.2.28` 源码编译（`0.1.75.0`）。CUDA 版默认也可用上游更新源指定的 `v0.2.25` CUDA 13 组件（`0.1.73`） | 在 |
+| 推理引擎 + GPU 运行库 + 图片读取器 | CUDA 版用上游更新源指定的 `v0.2.25` CUDA 13 组件（`0.1.73`，上游之后没再发主引擎），也可用 `v0.2.28` 源码自己编。gfx906 版用上游 `main` 的 `209be8e61`（`0.1.75.2`）源码自己编 | 在 |
 | DeepSeek V4.1 | **不再支持**：上游从 0.2.14 起去掉了它（`docs/DEEPSEEK41.md`：0.2.13 是最后一个能跑它的版本）。0.2.13-cob.* 的包能跑，见下面的历史记录 | 不在 |
-| 模型专用引擎 | Qwen4 可用 `v0.2.28` 源码，CUDA 版默认用官方 `0.1.75.1`。CUDA 版的 Ling-3.2-Air、Inkling-2-Mini 和 Tencent Hy4-Flash 沿用上游更新源指定的组件，版本依次为 `0.1.73`、`0.1.73` 和 `0.1.67`。gfx906 版沿用主引擎 `0.1.73` 和支持 GGUF 的 Qwen4 引擎 `0.1.74`，Inkling-2-Mini 和 Hy4-Flash 沿用本地编译的 `0.1.69`。 | 在 |
+| 模型专用引擎 | CUDA 版用上游发布的官方组件：Qwen4 `0.1.75.1`，Ling-3.2-Air 和 Inkling-2-Mini `0.1.73`，Tencent Hy4-Flash `0.1.67`（都是各自已发布的最新版）。gfx906 版的 Inkling-2-Mini、Hy4-Flash 和 Qwen4 GGUF 引擎和主引擎一起，用 `0.1.75.2` 源码加本包的补丁编译（`0.2.28-cob.2` 起） | 在 |
 | 网页端口的认证反向代理 | `app/bin/proxy.mjs`（Node 标准库，无第三方依赖） | 在 |
 | **NVIDIA 驱动的内核模块** | 飞牛应用中心的 `Nvidia-Driver-580` | **不在**：内核模块不可能放进应用包 |
 | **`libcuda.so.1`、`libnvidia-ml.so.1`** | 同上 | **不在**：它们必须和内核模块**同一个版本**，打进包里一旦驱动升级就会对不上。运行时只把这几个库做成符号链接放进应用自己的一个目录（`var/hostlibs`），再加进 `LD_LIBRARY_PATH`，不会把宿主机别的库带进来 |
@@ -237,6 +237,20 @@ sudo /var/apps/strata/target/bin/strata --help
 - **Hy4 要不要接 rocBLAS（2026-11-28 测，暂不做）**：Hy4 的 AMD 引擎不调用任何 BLAS 库（hipBLAS / rocBLAS / hipBLASLt 都没有），矩阵乘全是自己的内核，所以不像 Inkling 那样“缺内核用不了”。MI50 上 SQ-64 读提示词：512 token 11.3 s（45 tok/s），2048 token 16.8–18.6 s（110–122 tok/s）。2048 token 的分段计时（`--prof --prof2`）：等放不进显存的专家从内存经 PCIe 传过来（每遍约 35 GB）约 6 s，专家层 GPU 计算 3.2 s，稠密层（o_proj、linear_gate、q_b、共享专家等）约 2.5 s，MLA 注意力 1.6 s；rocprofv3 量到 GPU 实际计算 7.9 s，不到读入时间的一半。rocBLAS 只能加速稠密层（估计读长提示词快约 10%，未实测），生成阶段（每步 1 个 token）不受影响；瓶颈是内存：生成时 GPU 等 CPU 算内存里的专家，引擎能用的内存随 NAS 上其它服务变化（这几次拿到 29–44 GB），生成 7.3–10.5 tok/s。
 - **没有实测**：CUDA 版 0.2.22 装到 NAS 上的升级、加载和推理（NAS 上暂时没装 CUDA 版）。
 
+## 0.2.28-cob.2：gfx906 的引擎全部换成 0.1.75.2 源码（2026-12-06）
+
+0.2.28-cob.1 的 gfx906 包里，主引擎是 0.1.73、Qwen4 GGUF 是 0.1.74，Inkling 和 Hy4 还是 0.1.69。cob.2 把四个引擎都换成上游 `main` 的 `209be8e61`（0.1.75.2）编译，CUDA 版内容不变（上游没有发更新的 CUDA 组件），只跟着换版本号。
+
+- **补丁移植**：`0001`、`0004` 原样打上；`0002` 只是行号变了；`0003`（Inkling 生成提速）8 处改动有 2 处打不上——上游重写了解码的专家层调用，加了 R9700 的专用分支，还会在显存紧时把专家挪出显卡（elastic）。两处挪进新结构：R9700 分支和原来的通用路径不变，通用路径前多一个“gfx906 调优内核”分支。每层的编码表在加载时算好，专家挪出显卡后编码不变，所以结果仍然正确。新加 `0005`（0.1.75 起主引擎也要）和 `0006`（`libomp` 的许可证声明）。上游新加的打包检查还要求程序的 RUNPATH 只有 `$ORIGIN`：Inkling 0.1.75 链接 OpenMP 后 CMake 会写进 SDK 的目录，`build-engine.sh` 现在对 `strata-inkling`、`strata-hy4` 也做 `patchelf --set-rpath '$ORIGIN'`。
+- **Inkling 的草稿（`patches/control/0007-gfx906-inkling-dspark.patch`）**：上游 0.1.74 起 Inkling 只用 DFlash 2 草稿（模型旁边的 `dflash2.safetensors`），它的 HIP 实现只支持 wave32 的 RDNA（引擎日志 “DFlash 2: needs a wave32 GPU (RDNA): no drafter”）；没有这个文件时 Control 传 `--draft off`，连模型自带的 DSpark 也关了——cob.1 在应用里跑 Inkling 就是这样，没有任何草稿。上游引擎留了开关 `STRATA_INK_DRAFTER=dspark` 用自带的 DSpark；gfx906 版的 `launch.sh` 设它，补丁让 Control 在它设了时传 `--draft dspark`（模型设置里选“关”仍然关）。
+- **MI50 实测**（SQ-15，整个在显存，`--bench`；Qwen4 先停掉）：
+  - Inkling 准确性：640 token 中英文真实文本，和 CPU 算的 logits 比，0.1.69 和 0.1.75.2 一样（KLD 0.003629、top-1 98.12%、PPL 5.394）；0.1.75.2 调优内核开和关，逐个 token 送入的 logits 文件逐字节相同，24 层全部用上调优内核。
+  - Inkling 生成速度（tok/s，提示词 16 / 256 / 2048）：0.1.75.2 无草稿 39.9 / 39.0 / 36.9；**0.1.75.2 + DSpark 40.7 / 57.1 / 33.9**；0.1.69 + DSpark 40.8 / 57.2–58.5 / 33.8–35.6。读提示词 0.1.69 和 0.1.75.2 一样（256 token 约 245 tok/s，2048 token 约 315 tok/s）。调优内核在无草稿时快约 5%。
+  - Hy4-Flash SQ-64（加 Engram，专家一部分在内存里由 CPU 算）：贪心续写 “The capital of France is Paris. The capital of Japan is Tokyo. The capital of Italy is”，0.1.69 和 0.1.75.2 生成的 64 个 token 完全相同（“ Rome. The capital of Brazil is Brasilia. … Canberra … Ottawa … Berlin … New Delhi … Cairo … Pretoria … Buenos Aires”），生成 14.7–16.4 tok/s，两者一样。
+  - Qwen4-35B-A3B UD-Q4_K_XL（应用里的同一组参数）：0.1.74 和 0.1.75.2 贪心生成的 96 个 token 完全相同（“ Rome. The capital of Spain is Madrid. … Berlin … Moscow … Beijing …”），生成 60.8 / 60.0 tok/s。
+  - 主引擎（Qwen3.8-Flash-Next）：NAS 上没有它的模型，只确认组件哈希和 `--version`，没有跑推理。
+- gfx906 包从 462 MB 变成 343 MB：四个引擎现在用同一套 ROCm 库，打包时同样的库只存一份（硬链接）。
+
 ## gfx906 变体（AMD MI50 / MI60 / Radeon VII）
 
 上游没有 gfx906 的现成引擎：它是单独的 `-DSTRATA_HIP_GFX906=ON` 构建（把 CUDA 源码当 HIP 编译，wave64），上游只说“社区测试过”，
@@ -246,8 +260,8 @@ sudo /var/apps/strata/target/bin/strata --help
 
 - 在 **Ubuntu 22.04 容器**（glibc 2.35）里编译，和上游官方 HIP 包的做法一样，所以产物能跑在飞牛（Debian 12，glibc 2.36）上。实测产物最高要求 GLIBC_2.34、GLIBCXX_3.4.30。
 - ROCm 用 **AMD TheRock 的 gfx906 wheel**（`rocm[libraries,devel]==7.14.0a20260612`，索引 `https://rocm.nightlies.amd.com/v2/gfx906/`）：AMD 正式版 ROCm 已经不带 gfx906，而 TheRock 的 rocBLAS 里有 gfx906 的内核（`rocblas/library/gfx906/`）。上游 gfx906 报告者用的也是 HIP 7.14。
-- 源码是上游 `v0.2.22` 里 0.1.69 引擎的那个提交（`a5bfe0369bfb`，CUDA 引擎组件的 `build_id`）。上游 0.2.16 改了目录结构，CMake 在 `engine/`，读图器在 `terminal/tools/vision/`，打包工具在 `tools/packaging/`；也不再用 llama.cpp（引擎自带 `strata-ggml`）。Inkling-2-Mini 的引擎（`strata-inkling`）的 CMake 在 gfx906 构建下会去找 nvcc，所以构建时关掉（`-DSTRATA_BUILD_INKLING=OFF -DSTRATA_BUILD_INKLING2=OFF`），它本来也是单独的组件。
-- 引擎、CPU 图片读取器、**GPU 图片读取器**（ggml-hip 编给 gfx906，`strata-vision-hip`）、ROCm 运行库（HIP、HSA、rocBLAS、hipBLAS、comgr……）和 **只有 gfx906 的** rocBLAS 内核数据一起，用上游的 `tools/packaging/package_engine.py` 打成标准引擎组件 `0.1.69-linux-x86_64-hip-gfx906`（RUNPATH 都是 `$ORIGIN`，`binary_deps.py` 检查通过）。**运行时连宿主机的用户态库都不需要**，只用内核自带的 amdgpu 驱动（`/dev/kfd`、`/dev/dri`）。
+- 源码：`0.2.28-cob.2` 起是上游 `main` 的 `209be8e61`（v0.2.28 加 Control 0.1.75.2，`engine/CMakeLists.txt` 的版本 0.1.75.2），主引擎、Inkling、Hy4、Qwen4 GGUF 四个引擎都用它；之前是 `v0.2.22` 里 0.1.69 引擎的那个提交（`a5bfe0369bfb`）。上游 0.2.16 改了目录结构，CMake 在 `engine/`，读图器在 `terminal/tools/vision/`，打包工具在 `tools/packaging/`；也不再用 llama.cpp（引擎自带 `strata-ggml`）。Inkling-2-Mini 的引擎（`strata-inkling`）的 CMake 在 gfx906 构建下会去找 nvcc，所以构建时关掉（`-DSTRATA_BUILD_INKLING=OFF -DSTRATA_BUILD_INKLING2=OFF`），它本来也是单独的组件。
+- 引擎、CPU 图片读取器、**GPU 图片读取器**（ggml-hip 编给 gfx906，`strata-vision-hip`）、ROCm 运行库（HIP、HSA、rocBLAS、hipBLAS、comgr……）和 **只有 gfx906 的** rocBLAS 内核数据一起，用上游的 `tools/packaging/package_engine.py` 打成标准引擎组件 `<版本>-linux-x86_64-hip-gfx906`（RUNPATH 都是 `$ORIGIN`，`binary_deps.py` 检查通过）。**运行时连宿主机的用户态库都不需要**，只用内核自带的 amdgpu 驱动（`/dev/kfd`、`/dev/dri`）。
 - 构建过程中踩过的坑都已经写进脚本：Python 环境放在容器自己的文件系统里（放在 ZFS 绑定挂载上，rocm-sdk 建硬链接会报 `Invalid cross-device link`）；用独立版 CPython 3.12（TheRock 的 `rocm-sdk` 在 22.04 的 Python 3.10 / 早期 3.11 上会报 `MetadataPathFinder.invalidate_caches()` 错）；可选的 `APT_MIRROR`、`PIP_MIRROR`（国内的官方源很慢或超时）。
 
 **补丁**（都很小，打不上就让构建失败）：
@@ -257,6 +271,8 @@ sudo /var/apps/strata/target/bin/strata --help
 | `gfx906/patches/0002-inkling-rocblas.patch` | 引擎源码（Inkling） | Inkling 的 BLAS 封装在 gfx906 上用 rocBLAS（见“gfx906 上 Inkling 读提示词用 rocBLAS”） |
 | `gfx906/patches/0003-inkling-moe-decode-gfx906.patch` | 引擎源码（Inkling） | 生成阶段专家层内核按格式特化，结果逐位一致（见“gfx906 上 Inkling 生成提速”） |
 | `gfx906/patches/0004-hy4-gfx906.patch` | 引擎源码（Hy4-Flash） | gfx9 走 RDNA2 的无 WMMA 内核，shuffle 默认宽度固定 32（见“gfx906 上跑 Tencent Hy4-Flash”） |
+| `gfx906/patches/0005-hip-headers.patch` | 引擎源码 | `kv_fp8.hpp` 在 gfx906 构建里先包含 HIP 运行时头文件，兼容层补 `cudaErrorInvalidValue`；0.1.74 起 Qwen4 引擎、0.1.75 起主引擎没有它编不过 |
+| `gfx906/patches/0006-libomp-notice.patch` | 打包工具 | 0.1.75 起 Inkling 链接 LLVM OpenMP（`libomp.so`），上游的许可证检查表没有它就拒绝打包；补一条规则和声明文件 `notices/llvm-openmp.txt`（Apache 2.0 + LLVM 例外，和表里的 LLVM 库同一许可证） |
 | `gfx906/patches/0001-hip-compat-p2p-attributes.patch` | 引擎源码 | gfx906 兼容层缺 `cudaDeviceGetP2PAttribute`、`cudaDevP2PAttrNativeAtomicSupported`、`cudaDeviceGetPCIBusId` 的映射，0.1.69 新加的 `src/core/peer_experts.cpp`（两张卡之间借专家）编不过；补三行 `#define`。上游文档说 gfx906 构建“检查过能编”，但 0.1.69 这个提交编不过 |
 | `patches/0001-gpu-vendor.patch` | 宿主 | 只保留本变体厂商的卡（两个变体共用） |
 | `patches/0002-no-online-updates.patch` | 宿主 | 关掉引擎 / Control 的在线更新（两个变体共用） |
@@ -264,8 +280,10 @@ sudo /var/apps/strata/target/bin/strata --help
 | `patches/0004-engine-port-base.patch` | 宿主 | 引擎端口从 `STRATA_FPK_ENGINE_PORT_BASE` 起找（CUDA 18500，gfx906 18600），两个应用同时加载不再抢同一个端口；设置里填了“模型服务端口”时以它为准（两个变体共用） |
 | `patches/control/0001-backend-from-package.patch` | Control 的 `setup.py` | 安装时没指定后端就用 `STRATA_ENGINE_BACKEND`，否则同时有 NVIDIA 卡的机器会默认装成 CUDA |
 | `patches/control/0003-gpu-vendor.patch` | Control | Control 的显卡列表也只留本变体厂商的卡（和宿主的 0001 一样），网页上不再把另一家的卡排在第一（两个变体共用） |
-| `patches/control/0004-shape-engine-installed.patch` | Control | 更新源里没有这台机器的模型形状引擎（如 gfx906 的 Inkling）时，已经装好的照常用（两个变体共用） |
 | `patches/control/0005-inkling-hf-endpoint.patch` | Control | Inkling 和 Hy4-Flash 的下载地址也走 `HF_ENDPOINT` 镜像（见“Inkling / Hy4 下载走 HF 镜像”） |
+| `patches/0005-dedupe-bundled-engine.patch` | 宿主 | 宿主装好随包的主引擎后，用 Control 的去重逻辑把和已装组件相同的文件改成硬链接（两个变体共用） |
+| `patches/control/0006-gfx906-qwen4-gguf.patch` | Control | gfx906 包带 Qwen4 GGUF 引擎时（`STRATA_FPK_QWEN4_GGUF=1`），Qwen4-35B-A3B 在 gfx906 上可选，只列 GGUF 量化 |
+| `patches/control/0007-gfx906-inkling-dspark.patch` | Control | gfx906（`STRATA_INK_DRAFTER=dspark`，`launch.sh` 设）上 Inkling 用模型自带的 DSpark 草稿：上游 0.1.74 起只用 DFlash 2，它的 HIP 实现只支持 wave32 的 RDNA（见“0.2.28-cob.2”） |
 
 升级到 0.2.22 时去掉的补丁（上游已经做了，或不再需要）：
 
@@ -275,6 +293,7 @@ sudo /var/apps/strata/target/bin/strata --help
 | `gfx906/patches/0002-dsv41-on-gfx906.patch` | DeepSeek 上游不再支持 |
 | `patches/control/0001-gfx906-opt-in-and-backend.patch` 的前半（`STRATA_EXPERIMENTAL_GFX906`） | 上游已经把 gfx906 列进 AMD 显卡名单；后半（按包选后端）留下来，成了新的 `control/0001-backend-from-package.patch` |
 | `patches/control/0002-dflash2-hf-endpoint.patch` | 上游的 DFlash2 下载已经按 `HF_ENDPOINT` 走（#5083） |
+| `patches/control/0004-shape-engine-installed.patch`（0.2.27 去掉） | 上游 Control 0.1.75 起自己处理：更新源里没有这台机器的形状引擎时，已装的照常用（`shape_engine.py`） |
 
 `launch.sh` 按 `bin/variant.env`（构建时写入）设置：gfx906 版 `STRATA_FPK_GPU_VENDOR=amd`、`STRATA_ENGINE_BACKEND=hip`，不链接任何宿主机的库。
 
@@ -386,20 +405,18 @@ OUT=/path/to/cuda-qwen4 SHAPE=q4_lite tools/packaging/build_cuda_linux.sh
 CUDA_ENGINE_COMPONENT=/path/to/cuda-main/0.1.75.0-linux-x86_64-cuda-cuda13 \
     CUDA_QWEN4_COMPONENT=/path/to/cuda-qwen4/0.1.75.0-linux-x86_64-cuda-cuda13 packaging/fnos/build.sh
 
-# gfx906 版：在有 Docker 的 x86_64 Linux 上编主引擎和 Qwen4 GGUF 引擎。
-ENGINE_COMMIT=v0.2.28 PKGVER=0.1.75.0 INKLING=0 HY4=0 \
-    packaging/fnos/gfx906/build-engine-docker.sh /path/to/work-main
-# Qwen4 GGUF 的专用引擎，使用 q4_lite 几何。
-ENGINE_COMMIT=v0.2.28 PKGVER=0.1.75.0 SHAPE=q4_lite INKLING=0 HY4=0 \
-    packaging/fnos/gfx906/build-engine-docker.sh /path/to/work-qwen4
-# 专用引擎沿用 0.1.69 源码和移植补丁，在另一个目录编译。
+# gfx906 版：在有 Docker 的 x86_64 Linux 上编。默认源码是上游 209be8e61（0.1.75.2），一次编主引擎、Inkling、Hy4；
+# Qwen4 GGUF 用 q4_lite 几何另编一次（INKLING=0 HY4=0 跳过两个专用引擎）。
 APT_MIRROR=http://mirrors.ustc.edu.cn PIP_MIRROR=https://mirrors.cloud.tencent.com/pypi/simple \
-    packaging/fnos/gfx906/build-engine-docker.sh /path/to/work-shapes
+    packaging/fnos/gfx906/build-engine-docker.sh /path/to/work
+cp -a /path/to/work/out/components /path/to/work-main   # 第二次会清掉 out/components
+SHAPE=q4_lite INKLING=0 HY4=0 packaging/fnos/gfx906/build-engine-docker.sh /path/to/work
 # 再打 fpk：dist/strata-gfx906_<版本>_amd64.fpk
-VARIANT=gfx906 ENGINE_COMPONENT=/path/to/work-main/out/components/engine/0.1.75.0-linux-x86_64-hip-gfx906 \
-    INKLING_COMPONENT=/path/to/work-shapes/out/components/shapes/inkling2/engine/0.1.69-linux-x86_64-hip-gfx906 \
-    HY4_COMPONENT=/path/to/work-shapes/out/components/shapes/hy4/engine/0.1.69-linux-x86_64-hip-gfx906 \
-    QWEN4_COMPONENT=/path/to/work-qwen4/out/components/shapes/q4_lite/engine/0.1.75.0-linux-x86_64-hip-gfx906 packaging/fnos/build.sh
+V=0.1.75.2-linux-x86_64-hip-gfx906
+VARIANT=gfx906 ENGINE_COMPONENT=/path/to/work-main/engine/$V \
+    INKLING_COMPONENT=/path/to/work-main/shapes/inkling2/engine/$V \
+    HY4_COMPONENT=/path/to/work-main/shapes/hy4/engine/$V \
+    QWEN4_COMPONENT=/path/to/work/out/components/shapes/q4_lite/engine/$V packaging/fnos/build.sh
 ```
 
 `build.sh` 需要 Node 24.12+、python3、curl、`fnpack`（`~/.local/bin/fnpack` 或 `FNPACK=` 指定）、网络。两个变体的工作目录在 `packaging/fnos/build/<变体>/`，下载缓存共用 `packaging/fnos/build/cache/`。版本号形如 `0.2.28-cob.1`（上游版本加本地小版本）。`HOST_REF` 决定网页宿主源码，`UPSTREAM_TAG` 决定 Control 的下载来源，`ENGINE_TAG` 决定默认 CUDA 主引擎、Inkling 和 Ling 的下载来源。省略 CUDA 组件目录时，脚本下载并核对上游发布文件的 SHA-256。提供目录时，脚本核对目录中的组件清单及文件摘要。换上游版本时也要核对 `fnos/manifest` 的版本和打包补丁。
@@ -413,6 +430,7 @@ packaging/fnos/tests/test_port_base.sh         # 两个应用的引擎端口段�
 packaging/fnos/tests/test_launch_engine.sh     # 升级时替换内容变了的同版本引擎组件、清掉 0.2.13 留下的 DeepSeek 引擎和 llama.cpp 链接，8 项
 packaging/fnos/tests/test_launch_lifecycle.sh  # 两个变体的宿主端口、宿主退出自动重启、停止和启动失败时不留代理 / 宿主，11 项
 packaging/fnos/tests/test_gpu_vendor_control.sh # Control 的显卡列表只留本变体厂商的卡，5 项
+packaging/fnos/tests/test_inkling_dspark.sh    # gfx906 上 Inkling 的草稿参数（Control 补丁 0007 + launch.sh），7 项
 # 都不需要 GPU / 飞牛
 ```
 

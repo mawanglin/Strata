@@ -13,9 +13,9 @@
 set -euo pipefail
 WORK="$(mkdir -p "${1:?usage: build-engine-docker.sh <work dir>}" && cd "$1" && pwd)"
 HERE="$(cd "$(dirname "$0")" && pwd)"
-# 上游 v0.2.22 release 里 0.1.69 引擎的源码提交（CUDA 引擎组件 engine-component.json 的 "build_id": "a5bfe0369bfb+cuda13.0"）
-ENGINE_COMMIT="${ENGINE_COMMIT:-a5bfe0369bfb}"
-PKGVER="${PKGVER:-0.1.69}"
+# 上游 main 的 209be8e61（v0.2.28 + Control 0.1.75.2，engine/CMakeLists.txt 的版本 0.1.75.2）。q4_lite 另跑一次：SHAPE=q4_lite INKLING=0 HY4=0
+ENGINE_COMMIT="${ENGINE_COMMIT:-209be8e61f98}"
+PKGVER="${PKGVER:-0.1.75.2}"
 IMAGE="${IMAGE:-ubuntu:22.04}"
 SUDO=""; [ "$(id -u)" = 0 ] || docker info >/dev/null 2>&1 || SUDO="sudo"
 
