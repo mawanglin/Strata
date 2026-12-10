@@ -17,12 +17,12 @@
 
 | | 来源 | 在不在包里 |
 |---|---|---|
-| 网页界面和宿主（Node 服务） | 上游 `main` 的 `209be8e61`（0.2.28）的 `app/host`，构建时用 `npm ci && vite build` 重新构建 | 在 |
+| 网页界面和宿主（Node 服务） | 上游 `main` 的 `3c18849d1`（0.2.29）的 `app/host`，构建时用 `npm ci && vite build` 重新构建 | 在 |
 | Node 24.12.0 | nodejs.org 官方包（核对 SHA-256） | 在 |
-| Python 3.12 + 全部依赖（numpy、jinja2、Pillow …）+ 模型处理工具（自带 `strata-gguf-py`） | 上游 Terminal 包 `strata-control-0.1.75.2`（核对 SHA-256） | 在 |
-| 推理引擎 + GPU 运行库 + 图片读取器 | CUDA 版用上游更新源指定的 `v0.2.25` CUDA 13 组件（`0.1.73`，上游之后没再发主引擎），也可用 `v0.2.28` 源码自己编。gfx906 版用上游 `main` 的 `209be8e61`（`0.1.75.2`）源码自己编 | 在 |
+| Python 3.12 + 全部依赖（numpy、jinja2、Pillow …）+ 模型处理工具（自带 `strata-gguf-py`） | 上游 Terminal 包 `strata-control-0.1.78`（核对 SHA-256） | 在 |
+| 推理引擎 + GPU 运行库 + 图片读取器 | CUDA 版用上游更新源指定的 `v0.2.25` CUDA 13 组件（`0.1.73`，上游之后没再发主引擎），也可用最新源码自己编。gfx906 版默认用上游 `main` 的 `3c18849d1`（`0.1.78`）源码自己编 | 在 |
 | DeepSeek V4.1 | **不再支持**：上游从 0.2.14 起去掉了它（`docs/DEEPSEEK41.md`：0.2.13 是最后一个能跑它的版本）。0.2.13-cob.* 的包能跑，见下面的历史记录 | 不在 |
-| 模型专用引擎 | CUDA 版用上游发布的官方组件：Qwen4 `0.1.75.1`，Ling-3.2-Air 和 Inkling-2-Mini `0.1.73`，Tencent Hy4-Flash `0.1.67`（都是各自已发布的最新版）。gfx906 版的 Inkling-2-Mini、Hy4-Flash 和 Qwen4 GGUF 引擎和主引擎一起，用 `0.1.75.2` 源码加本包的补丁编译（`0.2.28-cob.2` 起） | 在 |
+| 模型专用引擎 | CUDA 版用上游发布的官方组件：Qwen4 `0.1.77`，Ling-3.2-Air 和 Inkling-2-Mini `0.1.73`，Tencent Hy4-Flash `0.1.67`（都是各自已发布的最新版）。gfx906 版的 Inkling-2-Mini、Hy4-Flash 和 Qwen4 GGUF 引擎和主引擎一起，用同提交源码加本包的补丁编译 | 在 |
 | 网页端口的认证反向代理 | `app/bin/proxy.mjs`（Node 标准库，无第三方依赖） | 在 |
 | **NVIDIA 驱动的内核模块** | 飞牛应用中心的 `Nvidia-Driver-580` | **不在**：内核模块不可能放进应用包 |
 | **`libcuda.so.1`、`libnvidia-ml.so.1`** | 同上 | **不在**：它们必须和内核模块**同一个版本**，打进包里一旦驱动升级就会对不上。运行时只把这几个库做成符号链接放进应用自己的一个目录（`var/hostlibs`），再加进 `LD_LIBRARY_PATH`，不会把宿主机别的库带进来 |

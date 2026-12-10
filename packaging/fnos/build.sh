@@ -15,7 +15,7 @@
 # gfx906 版连 ROCm 运行库和 rocBLAS 内核都在引擎组件里，只需要内核的 amdgpu 驱动。
 #
 # 环境变量：
-#   UPSTREAM_TAG   上游 release 标签（默认 v0.2.28）
+#   UPSTREAM_TAG   上游 release 标签（默认 v0.2.29）
 #   HOST_REF       构建网页界面的 Git ref（自定义 UPSTREAM_TAG 时默认使用该标签）
 #   CONTROL_ASSET / ENGINE_ASSET / NODE_VERSION  见下面的默认值，换版本时连同校验值一起改
 #   BUILD_NUMBER   版本号里的本地小版本（默认 1）
@@ -28,14 +28,14 @@
 set -euo pipefail
 
 UPSTREAM_REPO="${UPSTREAM_REPO:-Niko1221/Strata}"
-HOST_REF="${HOST_REF:-${UPSTREAM_TAG:-209be8e612f987e3f1ccb76f74e2dd16368106eb}}"
-UPSTREAM_TAG="${UPSTREAM_TAG:-v0.2.28}"
-CONTROL_ASSET="${CONTROL_ASSET:-strata-control-0.1.75.2-linux-x86_64.tar.gz}"
+HOST_REF="${HOST_REF:-${UPSTREAM_TAG:-3c18849d1ec6a9d737c05a691b0f339f502da6e5}}"
+UPSTREAM_TAG="${UPSTREAM_TAG:-v0.2.29}"
+CONTROL_ASSET="${CONTROL_ASSET:-strata-control-0.1.78-linux-x86_64.tar.gz}"
 ENGINE_TAG="${ENGINE_TAG:-v0.2.25}"
 ENGINE_ASSET="${ENGINE_ASSET:-strata-engine-0.1.73-linux-x86_64-cuda-cuda13.tar.gz}"
 INKLING_ASSET="${INKLING_ASSET:-strata-inkling-0.1.73-linux-x86_64-cuda-cuda13.tar.gz}"
 LING32_ASSET="strata-ling32-0.1.73-linux-x86_64-cuda-cuda13.tar.gz"
-QWEN4_ASSET="strata-q4-lite-0.1.75.1-linux-x86_64-cuda-cuda13.tar.gz"
+QWEN4_ASSET="strata-q4-lite-0.1.77-linux-x86_64-cuda-cuda13.tar.gz"
 HY4_ASSET="strata-hy4-0.1.67-linux-x86_64-cuda-cuda13.tar.gz"
 NODE_VERSION="${NODE_VERSION:-24.12.0}"
 # nodejs.org 的 SHASUMS256.txt 里 v24.12.0 linux-x64 的值（和 apps/desktop/scripts/fetch-node.sh 记录的一致）。
@@ -109,7 +109,7 @@ if [ "${VARIANT}" = cuda ]; then
     [ -n "${CUDA_ENGINE_COMPONENT:-}" ] || fetch_release_asset "${ENGINE_TAG}" "${ENGINE_ASSET}"
     fetch_release_asset "${ENGINE_TAG}" "${INKLING_ASSET}"
     fetch_release_asset "${ENGINE_TAG}" "${LING32_ASSET}"
-    [ -n "${CUDA_QWEN4_COMPONENT:-}" ] || fetch_release_asset v0.2.28 "${QWEN4_ASSET}"
+    [ -n "${CUDA_QWEN4_COMPONENT:-}" ] || fetch_release_asset v0.2.29 "${QWEN4_ASSET}"
     fetch_release_asset v0.2.21 "${HY4_ASSET}"
 fi
 NODE_TGZ="node-v${NODE_VERSION}-linux-x64.tar.gz"

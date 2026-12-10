@@ -2,11 +2,10 @@ diff --git a/setup.py b/setup.py
 index 6167b41..a88a814 100644
 --- a/setup.py
 +++ b/setup.py
-
-@@ -11910,6 +11910,11 @@ def install_qwen4(a, family, gpu, hip, amd, cuda_tk, multi, port, ram, adopted):
-     model = a.model
-     if model and model not in qwen4_family.ALL_BUILDS:
+@@ -12854,6 +12854,11 @@ def install_qwen4(a, family, gpu, hip, amd, cuda_tk, multi, port, ram, adopted):
          fail(f"{fam['title']} has no {a.model} model file", "choose: " + ", ".join(qwen4_family.ALL_BUILDS))
+     if model in qwen4_family.GSQ_BUILDS and qwen4_family.gsq_hidden(model, backend):
+         fail(qwen4_family.gsq_hidden(model, backend), "choose another build")
 +    if qwen4_fit.fnos_gfx906_gguf(backend, (gpu or {}).get("arch")):
 +        own_dir = getattr(a, "gguf_dir", None)
 +        model = model or (qwen4_family.build_of_gguf_file(own_dir) if own_dir else None) or "UD-IQ3_XXS"
@@ -20,18 +19,18 @@ index d63fb74..6b81d58 100644
 --- a/strata_control/qwen4_fit.py
 +++ b/strata_control/qwen4_fit.py
 @@ -14,6 +14,8 @@ marked ESTIMATE so a lane that measures can change one line.
-
+ 
  from __future__ import annotations
-
+ 
 +import os
 +
  GIB = 1 << 30
  GIB_TO_GB = 1.073741824
-
-@@ -440,6 +442,12 @@ ENGINE_PICK = (
+ 
+@@ -520,6 +522,12 @@ ENGINE_PICK = (
  NOT_OFFERED_GFX = ("gfx1103", "gfx1150", "gfx1152")
-
-
+ 
+ 
 +def fnos_gfx906_gguf(backend="hip", arch=None) -> bool:
 +    """The fnOS gfx906 package carries the GGUF program for this geometry."""
 +    name = str(arch or "").split(":")[0].lower()
@@ -41,7 +40,7 @@ index d63fb74..6b81d58 100644
  def engine_pick(backend: str | None, arch=None) -> dict:
      """The engine row of a card: `backend` ("cuda" / "hip" / "metal" / "sycl"), `arch` the NVIDIA compute capability (number) or the AMD gcnArchName ("gfx1100:sramecc-:xnack-").  Returns the row
      plus "supported" (True when the model is offered on it) and "words"; an unknown card is {"key": "", "supported": False}."""
-@@ -452,6 +460,9 @@ def engine_pick(backend: str | None, arch=None) -> dict:
+@@ -532,6 +540,9 @@ def engine_pick(backend: str | None, arch=None) -> dict:
          return {**row, "supported": True, "words": _level_words(row, str(arch or "sycl"))}
      if be == "hip":
          name = str(arch or "").split(":")[0].lower()
@@ -55,7 +54,7 @@ diff --git a/tools/strata_mcp.py b/tools/strata_mcp.py
 index 10974f1..0272a50 100644
 --- a/tools/strata_mcp.py
 +++ b/tools/strata_mcp.py
-@@ -1995,7 +1995,7 @@ class Strata:
+@@ -2112,7 +2112,7 @@ class Strata:
          ram = (hw or {}).get("ram_gb")
          usable = self.engine_gpus(hw)
          vram = max((g["vram_gb"] for g in usable), default=0.0)
@@ -63,8 +62,8 @@ index 10974f1..0272a50 100644
 +        from strata_control import fit_label, qwen4_family, qwen4_fit
          card_room = fit_label.card_room_gb(usable)
          have = {c.stem[len("strata-"):] for c in self.configs()}
-         out = []
-@@ -2005,6 +2005,9 @@ class Strata:
+         q4_offered = None                                # Qwen4: the builds this PC's engine package can run (the .strata tiers only where it holds strata-q4-lite: not on Intel Arc yet); None = all
+@@ -2131,6 +2131,9 @@ class Strata:
                  own = self.own_size(f, m)
                  d = own or models[m]
                  tag = (fd.get("tag", "") + m).lower()
