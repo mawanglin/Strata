@@ -307,7 +307,9 @@ done
 # fnos/manifest 里是上游版本；构建加上本地小版本，每次重建都是一次升级。
 BASE_VERSION="$(sed -n 's/^version *= *//p' "${PKG}/manifest")"
 [ "${BASE_VERSION}" = "${APP_VERSION}" ] || log "NOTE: manifest base version ${BASE_VERSION} differs from the host's ${APP_VERSION}"
-VERSION="${BASE_VERSION}-cob.${BUILD_NUMBER:-1}"
+# 写成 <上游版本>-<小版本>（飞牛自己的写法，如 2.0.0-14）。飞牛应用中心按 "." 切开、每段转整数、转不了算 0，
+# 最后一段里的 "-" 再切一次；以前的 0.2.29-cob.1 会被读成 0.2.0.1，比 0.2.28-cob.2（0.2.0.2）还旧，装不上。
+VERSION="${BASE_VERSION}-${BUILD_NUMBER:-1}"
 sed -i "s/^version .*/version               = ${VERSION}/" "${PKG}/manifest"
 if grep -rq "@[A-Z_]*@" "${PKG}/manifest" "${PKG}/app/ui" "${PKG}/config" "${PKG}/wizard"; then
     die "unreplaced placeholder left in the package"
