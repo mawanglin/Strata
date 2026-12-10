@@ -271,8 +271,9 @@ sudo /var/apps/strata/target/bin/strata --help
 | `gfx906/patches/0002-inkling-rocblas.patch` | 引擎源码（Inkling） | Inkling 的 BLAS 封装在 gfx906 上用 rocBLAS（见“gfx906 上 Inkling 读提示词用 rocBLAS”） |
 | `gfx906/patches/0003-inkling-moe-decode-gfx906.patch` | 引擎源码（Inkling） | 生成阶段专家层内核按格式特化，结果逐位一致（见“gfx906 上 Inkling 生成提速”） |
 | `gfx906/patches/0004-hy4-gfx906.patch` | 引擎源码（Hy4-Flash） | gfx9 走 RDNA2 的无 WMMA 内核，shuffle 默认宽度固定 32（见“gfx906 上跑 Tencent Hy4-Flash”） |
-| `gfx906/patches/0005-hip-headers.patch` | 引擎源码 | `kv_fp8.hpp` 在 gfx906 构建里先包含 HIP 运行时头文件，兼容层补 `cudaErrorInvalidValue`；0.1.74 起 Qwen4 引擎、0.1.75 起主引擎没有它编不过 |
+| `gfx906/patches/0005-hip-headers.patch` | 引擎源码 | `kv_fp8.hpp` 在 gfx906 构建里先包含 HIP 运行时头文件，兼容层补 `cudaErrorInvalidValue`、`cudaErrorUnknown`、`cudaDevAttrIntegrated`、`cudaMemset2DAsync`；0.1.74 起 Qwen4、0.1.75 起主引擎、0.1.78 起 `qsa_select.cu` / `session.cpp` 没有它编不过 |
 | `gfx906/patches/0006-libomp-notice.patch` | 打包工具 | 0.1.75 起 Inkling 链接 LLVM OpenMP（`libomp.so`），上游的许可证检查表没有它就拒绝打包；补一条规则和声明文件 `notices/llvm-openmp.txt`（Apache 2.0 + LLVM 例外，和表里的 LLVM 库同一许可证） |
+| `gfx906/patches/0007-gfx906-cuda-only-guards.patch` | 引擎源码 | 0.1.78 新增的 CUDA-only 批量/deferred 函数（`gdn_deferred_flush`、`gdn_step_norm_groups_deferred`、`kv_append_q8_groups`、`native_qsa_indexer_append_groups`）在 `.cu` 实现侧用 `!defined(__HIPCC__)` 关闭，调用侧 `session.cpp` / `verify.cpp` 补上 `STRATA_HIP_GFX906` 判断走回退路径 |
 | `gfx906/patches/0001-hip-compat-p2p-attributes.patch` | 引擎源码 | gfx906 兼容层缺 `cudaDeviceGetP2PAttribute`、`cudaDevP2PAttrNativeAtomicSupported`、`cudaDeviceGetPCIBusId` 的映射，0.1.69 新加的 `src/core/peer_experts.cpp`（两张卡之间借专家）编不过；补三行 `#define`。上游文档说 gfx906 构建“检查过能编”，但 0.1.69 这个提交编不过 |
 | `patches/0001-gpu-vendor.patch` | 宿主 | 只保留本变体厂商的卡（两个变体共用） |
 | `patches/0002-no-online-updates.patch` | 宿主 | 关掉引擎 / Control 的在线更新（两个变体共用） |
@@ -419,7 +420,7 @@ VARIANT=gfx906 ENGINE_COMPONENT=/path/to/work-main/engine/$V \
     QWEN4_COMPONENT=/path/to/work/out/components/shapes/q4_lite/engine/$V packaging/fnos/build.sh
 ```
 
-`build.sh` 需要 Node 24.12+、python3、curl、`fnpack`（`~/.local/bin/fnpack` 或 `FNPACK=` 指定）、网络。两个变体的工作目录在 `packaging/fnos/build/<变体>/`，下载缓存共用 `packaging/fnos/build/cache/`。版本号形如 `0.2.28-cob.1`（上游版本加本地小版本）。`HOST_REF` 决定网页宿主源码，`UPSTREAM_TAG` 决定 Control 的下载来源，`ENGINE_TAG` 决定默认 CUDA 主引擎、Inkling 和 Ling 的下载来源。省略 CUDA 组件目录时，脚本下载并核对上游发布文件的 SHA-256。提供目录时，脚本核对目录中的组件清单及文件摘要。换上游版本时也要核对 `fnos/manifest` 的版本和打包补丁。
+`build.sh` 需要 Node 24.12+、python3、curl、`fnpack`（`~/.local/bin/fnpack` 或 `FNPACK=` 指定）、网络。两个变体的工作目录在 `packaging/fnos/build/<变体>/`，下载缓存共用 `packaging/fnos/build/cache/`。版本号形如 `0.2.29-1`（上游版本加本地小版本，见下面“版本号的写法”）。`HOST_REF` 决定网页宿主源码，`UPSTREAM_TAG` 决定 Control 的下载来源，`ENGINE_TAG` 决定默认 CUDA 主引擎、Inkling 和 Ling 的下载来源。省略 CUDA 组件目录时，脚本下载并核对上游发布文件的 SHA-256。提供目录时，脚本核对目录中的组件清单及文件摘要。换上游版本时也要核对 `fnos/manifest` 的版本和打包补丁。
 
 ```bash
 packaging/fnos/tests/test_proxy.sh             # 认证代理（用户名密码、/v1 的 API Key（Strata 自己的）、转发、打开网页时的令牌、流式、WebSocket、HTTPS），42 项
@@ -433,6 +434,12 @@ packaging/fnos/tests/test_gpu_vendor_control.sh # Control 的显卡列表只留�
 packaging/fnos/tests/test_inkling_dspark.sh    # gfx906 上 Inkling 的草稿参数（Control 补丁 0007 + launch.sh），7 项
 # 都不需要 GPU / 飞牛
 ```
+
+## 版本号的写法（2026-12-10 起）
+
+版本号写成 `<上游版本>-<小版本>`，如 `0.2.29-1`、`0.2.29-2`，换上游版本后小版本从 1 起。这是 Cob 自己维护的版本，只是号里不带 `cob` 字样。
+
+原因：飞牛应用中心（`trim_app_center` 的 `trimpkg.CompareVersion`，反汇编核对过）把版本号按 `.` 切开，每段转成整数，转不了的段算 0；最后一段里如果有 `-`，再切一次。所以以前的 `0.2.29-cob.1` 被读成 `0.2.0.1`，比已安装的 `0.2.28-cob.2`（`0.2.0.2`）还旧，手动安装时提示“已安装相同或更高版本”。0.2.13、0.2.22、0.2.27、0.2.28 换上游版本时都得先卸载，也是这个原因。`0.2.29-1` 被读成 `0.2.29.1`，能从任何旧的 `-cob.N` 版本直接升级。
 
 ## 目录
 

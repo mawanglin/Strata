@@ -3,7 +3,7 @@
 @@ -16,6 +16,10 @@
  #include <cstdint>
  #include <cstring>
-
+ 
 +#if defined(__HIPCC__) && defined(STRATA_HIP_GFX906)
 +#include <hip/hip_runtime.h>
 +#endif
@@ -13,11 +13,28 @@
  #else
 --- a/engine/include/strata/platform/hip_compat/strata_hip.h
 +++ b/engine/include/strata/platform/hip_compat/strata_hip.h
-@@ -27,6 +27,7 @@
+@@ -27,6 +27,8 @@
  #define cudaError_t hipError_t
  #define cudaSuccess hipSuccess
  #define cudaErrorNotReady hipErrorNotReady
 +#define cudaErrorInvalidValue hipErrorInvalidValue
++#define cudaErrorUnknown hipErrorUnknown
  #define cudaErrorMemoryAllocation hipErrorOutOfMemory
  #define cudaErrorStreamCaptureUnsupported hipErrorStreamCaptureUnsupported
  #define cudaErrorPeerAccessAlreadyEnabled hipErrorPeerAccessAlreadyEnabled
+@@ -75,6 +77,7 @@
+ #define cudaDevAttrMaxSharedMemoryPerBlockOptin hipDeviceAttributeSharedMemPerBlockOptin
+ #define cudaDevAttrMemoryClockRate hipDeviceAttributeMemoryClockRate
+ #define cudaDevAttrGlobalMemoryBusWidth hipDeviceAttributeMemoryBusWidth
++#define cudaDevAttrIntegrated hipDeviceAttributeIntegrated
+ 
+ // ---- runtime: functions ----------------------------------------------------------------------------------
+ #define cudaGetErrorString hipGetErrorString
+@@ -112,6 +115,7 @@
+ #define cudaMemcpy2DAsync hipMemcpy2DAsync
+ #define cudaMemset hipMemset
+ #define cudaMemsetAsync hipMemsetAsync
++#define cudaMemset2DAsync hipMemset2DAsync
+ // Mapped host memory is how the GPU and the CPU talk inside a running graph (the doorbells, the CPU experts'
+ // results, the verify flags): a kernel spins on a word the CPU writes, and the CPU on a word the kernel writes.
+ // On AMD that needs FINE-GRAINED (coherent) memory - coarse-grained host memory may sit in the GPU's L2 for the
