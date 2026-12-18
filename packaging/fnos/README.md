@@ -274,6 +274,7 @@ sudo /var/apps/strata/target/bin/strata --help
 | `gfx906/patches/0005-hip-headers.patch` | 引擎源码 | `kv_fp8.hpp` 在 gfx906 构建里先包含 HIP 运行时头文件，兼容层补 `cudaErrorInvalidValue`、`cudaErrorUnknown`、`cudaDevAttrIntegrated`、`cudaMemset2DAsync`；0.1.74 起 Qwen4、0.1.75 起主引擎、0.1.78 起 `qsa_select.cu` / `session.cpp` 没有它编不过 |
 | `gfx906/patches/0006-libomp-notice.patch` | 打包工具 | 0.1.75 起 Inkling 链接 LLVM OpenMP（`libomp.so`），上游的许可证检查表没有它就拒绝打包；补一条规则和声明文件 `notices/llvm-openmp.txt`（Apache 2.0 + LLVM 例外，和表里的 LLVM 库同一许可证） |
 | `gfx906/patches/0007-gfx906-cuda-only-guards.patch` | 引擎源码 | CUDA-only deferred GDN 函数（`gdn_deferred_flush`、`gdn_step_norm_groups_deferred`）在 `.cu` 实现侧用 `!defined(__HIPCC__)` 关闭，调用侧 `session.cpp` / `verify.cpp` 补上 `STRATA_HIP_GFX906` 判断走回退路径（0.1.84 起上游已在 HIPCC 侧实现 `kv_append_q8_groups` / `native_qsa_indexer_append_groups`，不再需要单独屏蔽） |
+| `gfx906/patches/0008-gfx906-gemm-guards.patch` | 引擎源码 | 0.1.84 新增的 `prefill/gemm.cu` 兼容修复：将 `#include "gemm_r9700.inc"` 移至 `#include <cuda_runtime.h>` 之后使 gfx906 兼容宏先就位，并为 `Gemm::bf16_out` 中 `try_hipblaslt_bf16_out` 的调用补上 `STRATA_HIPBLASLT_AVAILABLE` 宏保护 |
 | `gfx906/patches/0001-hip-compat-p2p-attributes.patch` | 引擎源码 | gfx906 兼容层缺 `cudaDeviceGetP2PAttribute`、`cudaDevP2PAttrNativeAtomicSupported`、`cudaDeviceGetPCIBusId` 的映射，0.1.69 新加的 `src/core/peer_experts.cpp`（两张卡之间借专家）编不过；补三行 `#define`。上游文档说 gfx906 构建“检查过能编”，但 0.1.69 这个提交编不过 |
 | `patches/0001-gpu-vendor.patch` | 宿主 | 只保留本变体厂商的卡（两个变体共用） |
 | `patches/0002-no-online-updates.patch` | 宿主 | 关掉引擎 / Control 的在线更新（两个变体共用） |
