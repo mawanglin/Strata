@@ -17,12 +17,12 @@
 
 | | 来源 | 在不在包里 |
 |---|---|---|
-| 网页界面和宿主（Node 服务） | 上游 `main` 的 `7db50583b`（0.2.29）的 `app/host`，构建时用 `npm ci && vite build` 重新构建 | 在 |
+| 网页界面和宿主（Node 服务） | 上游 `v0.2.34`（`eb6613fa6`）的 `app/host`，构建时用 `npm ci && vite build` 重新构建 | 在 |
 | Node 24.12.0 | nodejs.org 官方包（核对 SHA-256） | 在 |
-| Python 3.12 + 全部依赖（numpy、jinja2、Pillow …）+ 模型处理工具（自带 `strata-gguf-py`） | 上游 Terminal 包 `strata-control-0.1.78`（核对 SHA-256） | 在 |
-| 推理引擎 + GPU 运行库 + 图片读取器 | CUDA 版用上游更新源指定的 `v0.2.25` CUDA 13 组件（`0.1.73`，上游之后没再发主引擎），也可用最新源码自己编。gfx906 版默认用上游 `main` 的 `7db50583b`（`0.1.78`）源码自己编 | 在 |
+| Python 3.12 + 全部依赖（numpy、jinja2、Pillow …）+ 模型处理工具（自带 `strata-gguf-py`） | 上游 Terminal 包 `strata-control-0.1.84`（核对 SHA-256） | 在 |
+| 推理引擎 + GPU 运行库 + 图片读取器 | CUDA 版用上游 `v0.2.34` CUDA 13 组件（`0.1.84`），也可用最新源码自己编。gfx906 版默认用上游 `v0.2.34`（`eb6613fa6` / `0.1.84`）源码自己编 | 在 |
 | DeepSeek V4.1 | **不再支持**：上游从 0.2.14 起去掉了它（`docs/DEEPSEEK41.md`：0.2.13 是最后一个能跑它的版本）。0.2.13-cob.* 的包能跑，见下面的历史记录 | 不在 |
-| 模型专用引擎 | CUDA 版用上游发布的官方组件：Qwen4 `0.1.77`，Ling-3.2-Air 和 Inkling-2-Mini `0.1.73`，Tencent Hy4-Flash `0.1.67`（都是各自已发布的最新版）。gfx906 版的 Inkling-2-Mini、Hy4-Flash 和 Qwen4 GGUF 引擎和主引擎一起，用同提交源码加本包的补丁编译 | 在 |
+| 模型专用引擎 | CUDA 版用上游发布的官方组件：Qwen4 `0.1.84`（`v0.2.34`），Ling-3.2-Air、Inkling-2-Mini 和 Tencent Hy4-Flash `0.1.83`（`v0.2.33`，均为各自已发布的最新版）。gfx906 版的 Inkling-2-Mini、Hy4-Flash 和 Qwen4 GGUF 引擎和主引擎一起，用同提交源码加本包的补丁编译 | 在 |
 | 网页端口的认证反向代理 | `app/bin/proxy.mjs`（Node 标准库，无第三方依赖） | 在 |
 | **NVIDIA 驱动的内核模块** | 飞牛应用中心的 `Nvidia-Driver-580` | **不在**：内核模块不可能放进应用包 |
 | **`libcuda.so.1`、`libnvidia-ml.so.1`** | 同上 | **不在**：它们必须和内核模块**同一个版本**，打进包里一旦驱动升级就会对不上。运行时只把这几个库做成符号链接放进应用自己的一个目录（`var/hostlibs`），再加进 `LD_LIBRARY_PATH`，不会把宿主机别的库带进来 |
@@ -273,7 +273,7 @@ sudo /var/apps/strata/target/bin/strata --help
 | `gfx906/patches/0004-hy4-gfx906.patch` | 引擎源码（Hy4-Flash） | gfx9 走 RDNA2 的无 WMMA 内核，shuffle 默认宽度固定 32（见“gfx906 上跑 Tencent Hy4-Flash”） |
 | `gfx906/patches/0005-hip-headers.patch` | 引擎源码 | `kv_fp8.hpp` 在 gfx906 构建里先包含 HIP 运行时头文件，兼容层补 `cudaErrorInvalidValue`、`cudaErrorUnknown`、`cudaDevAttrIntegrated`、`cudaMemset2DAsync`；0.1.74 起 Qwen4、0.1.75 起主引擎、0.1.78 起 `qsa_select.cu` / `session.cpp` 没有它编不过 |
 | `gfx906/patches/0006-libomp-notice.patch` | 打包工具 | 0.1.75 起 Inkling 链接 LLVM OpenMP（`libomp.so`），上游的许可证检查表没有它就拒绝打包；补一条规则和声明文件 `notices/llvm-openmp.txt`（Apache 2.0 + LLVM 例外，和表里的 LLVM 库同一许可证） |
-| `gfx906/patches/0007-gfx906-cuda-only-guards.patch` | 引擎源码 | 0.1.78 新增的 CUDA-only 批量/deferred 函数（`gdn_deferred_flush`、`gdn_step_norm_groups_deferred`、`kv_append_q8_groups`、`native_qsa_indexer_append_groups`）在 `.cu` 实现侧用 `!defined(__HIPCC__)` 关闭，调用侧 `session.cpp` / `verify.cpp` 补上 `STRATA_HIP_GFX906` 判断走回退路径 |
+| `gfx906/patches/0007-gfx906-cuda-only-guards.patch` | 引擎源码 | CUDA-only deferred GDN 函数（`gdn_deferred_flush`、`gdn_step_norm_groups_deferred`）在 `.cu` 实现侧用 `!defined(__HIPCC__)` 关闭，调用侧 `session.cpp` / `verify.cpp` 补上 `STRATA_HIP_GFX906` 判断走回退路径（0.1.84 起上游已在 HIPCC 侧实现 `kv_append_q8_groups` / `native_qsa_indexer_append_groups`，不再需要单独屏蔽） |
 | `gfx906/patches/0001-hip-compat-p2p-attributes.patch` | 引擎源码 | gfx906 兼容层缺 `cudaDeviceGetP2PAttribute`、`cudaDevP2PAttrNativeAtomicSupported`、`cudaDeviceGetPCIBusId` 的映射，0.1.69 新加的 `src/core/peer_experts.cpp`（两张卡之间借专家）编不过；补三行 `#define`。上游文档说 gfx906 构建“检查过能编”，但 0.1.69 这个提交编不过 |
 | `patches/0001-gpu-vendor.patch` | 宿主 | 只保留本变体厂商的卡（两个变体共用） |
 | `patches/0002-no-online-updates.patch` | 宿主 | 关掉引擎 / Control 的在线更新（两个变体共用） |
@@ -420,7 +420,7 @@ VARIANT=gfx906 ENGINE_COMPONENT=/path/to/work-main/engine/$V \
     QWEN4_COMPONENT=/path/to/work/out/components/shapes/q4_lite/engine/$V packaging/fnos/build.sh
 ```
 
-`build.sh` 需要 Node 24.12+、python3、curl、`fnpack`（`~/.local/bin/fnpack` 或 `FNPACK=` 指定）、网络。两个变体的工作目录在 `packaging/fnos/build/<变体>/`，下载缓存共用 `packaging/fnos/build/cache/`。版本号形如 `0.2.29-1`（上游版本加本地小版本，见下面“版本号的写法”）。`HOST_REF` 决定网页宿主源码，`UPSTREAM_TAG` 决定 Control 的下载来源，`ENGINE_TAG` 决定默认 CUDA 主引擎、Inkling 和 Ling 的下载来源。省略 CUDA 组件目录时，脚本下载并核对上游发布文件的 SHA-256。提供目录时，脚本核对目录中的组件清单及文件摘要。换上游版本时也要核对 `fnos/manifest` 的版本和打包补丁。
+`build.sh` 需要 Node 24.12+、python3、curl、`fnpack`（`~/.local/bin/fnpack` 或 `FNPACK=` 指定）、网络。两个变体的工作目录在 `packaging/fnos/build/<变体>/`，下载缓存共用 `packaging/fnos/build/cache/`。版本号形如 `0.2.34-1`（上游版本加本地小版本，见下面“版本号的写法”）。`HOST_REF` 决定网页宿主源码，`UPSTREAM_TAG` 决定 Control 的下载来源，`ENGINE_TAG` 决定默认 CUDA 主引擎与 Qwen4 的下载来源，`SHAPE_TAG` 决定 Inkling、Ling 和 Hy4 的下载来源。省略 CUDA 组件目录时，脚本下载并核对上游发布文件的 SHA-256。提供目录时，脚本核对目录中的组件清单及文件摘要。换上游版本时也要核对 `fnos/manifest` 的版本和打包补丁。
 
 ```bash
 packaging/fnos/tests/test_proxy.sh             # 认证代理（用户名密码、/v1 的 API Key（Strata 自己的）、转发、打开网页时的令牌、流式、WebSocket、HTTPS），42 项

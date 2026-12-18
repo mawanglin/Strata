@@ -1,11 +1,11 @@
 diff --git a/setup.py b/setup.py
-index 6167b41..a88a814 100644
+index 3c048e6..a36b438 100644
 --- a/setup.py
 +++ b/setup.py
-@@ -12854,6 +12854,11 @@ def install_qwen4(a, family, gpu, hip, amd, cuda_tk, multi, port, ram, adopted):
-         fail(f"{fam['title']} has no {a.model} model file", "choose: " + ", ".join(qwen4_family.ALL_BUILDS))
-     if model in qwen4_family.GSQ_BUILDS and qwen4_family.gsq_hidden(model, backend):
-         fail(qwen4_family.gsq_hidden(model, backend), "choose another build")
+@@ -14235,6 +14235,11 @@ def install_qwen4(a, family, gpu, hip, amd, cuda_tk, multi, port, ram, adopted):
+         fail(qwen4_family.gsq_hidden(model, backend), "choose another build" + (", or give the files you have with --gguf-dir" if model in qwen4_family.KQ_BUILDS else ""))
+     elif model in qwen4_family.BUILDS and qwen4_family.intel_tier_hidden(backend):
+         fail(qwen4_family.intel_tier_hidden(backend), "choose UD-Q4_K_XL")
 +    if qwen4_fit.fnos_gfx906_gguf(backend, (gpu or {}).get("arch")):
 +        own_dir = getattr(a, "gguf_dir", None)
 +        model = model or (qwen4_family.build_of_gguf_file(own_dir) if own_dir else None) or "UD-IQ3_XXS"
@@ -15,7 +15,7 @@ index 6167b41..a88a814 100644
          if a.yes or getattr(a, "gguf_dir", None):
              model = rec["build"] if not getattr(a, "gguf_dir", None) else (qwen4_family.build_of_file(a.gguf_dir) or qwen4_family.build_of_gguf_file(a.gguf_dir) or rec["build"])
 diff --git a/strata_control/qwen4_fit.py b/strata_control/qwen4_fit.py
-index d63fb74..6b81d58 100644
+index a4135e8..d54700d 100644
 --- a/strata_control/qwen4_fit.py
 +++ b/strata_control/qwen4_fit.py
 @@ -14,6 +14,8 @@ marked ESTIMATE so a lane that measures can change one line.
@@ -27,8 +27,8 @@ index d63fb74..6b81d58 100644
  GIB = 1 << 30
  GIB_TO_GB = 1.073741824
  
-@@ -520,6 +522,12 @@ ENGINE_PICK = (
- NOT_OFFERED_GFX = ("gfx1103", "gfx1150", "gfx1152")
+@@ -697,6 +699,12 @@ ENGINE_PICK = (
+ NOT_OFFERED_GFX = ("gfx1103", "gfx1152")
  
  
 +def fnos_gfx906_gguf(backend="hip", arch=None) -> bool:
@@ -40,7 +40,7 @@ index d63fb74..6b81d58 100644
  def engine_pick(backend: str | None, arch=None) -> dict:
      """The engine row of a card: `backend` ("cuda" / "hip" / "metal" / "sycl"), `arch` the NVIDIA compute capability (number) or the AMD gcnArchName ("gfx1100:sramecc-:xnack-").  Returns the row
      plus "supported" (True when the model is offered on it) and "words"; an unknown card is {"key": "", "supported": False}."""
-@@ -532,6 +540,9 @@ def engine_pick(backend: str | None, arch=None) -> dict:
+@@ -709,6 +717,9 @@ def engine_pick(backend: str | None, arch=None) -> dict:
          return {**row, "supported": True, "words": _level_words(row, str(arch or "sycl"))}
      if be == "hip":
          name = str(arch or "").split(":")[0].lower()
@@ -51,10 +51,10 @@ index d63fb74..6b81d58 100644
              return {"key": "", "backend": "hip", "level": "unsupported", "supported": False, "words": f"{name}: smaller integrated Radeon cards are not offered Qwen4-35B-A3B in this release"}
          for r in ENGINE_PICK:
 diff --git a/tools/strata_mcp.py b/tools/strata_mcp.py
-index 10974f1..0272a50 100644
+index 3e4261b..f19d52e 100644
 --- a/tools/strata_mcp.py
 +++ b/tools/strata_mcp.py
-@@ -2112,7 +2112,7 @@ class Strata:
+@@ -2253,7 +2253,7 @@ class Strata:
          ram = (hw or {}).get("ram_gb")
          usable = self.engine_gpus(hw)
          vram = max((g["vram_gb"] for g in usable), default=0.0)
@@ -62,8 +62,8 @@ index 10974f1..0272a50 100644
 +        from strata_control import fit_label, qwen4_family, qwen4_fit
          card_room = fit_label.card_room_gb(usable)
          have = {c.stem[len("strata-"):] for c in self.configs()}
-         q4_offered = None                                # Qwen4: the builds this PC's engine package can run (the .strata tiers only where it holds strata-q4-lite: not on Intel Arc yet); None = all
-@@ -2131,6 +2131,9 @@ class Strata:
+         q4_offered = None                                # Qwen4: the builds this PC's engine package can run (the .strata tiers where it holds their program: `strata` on cuda / sycl / metal, `strata-q4-lite` on hip); None = all
+@@ -2275,6 +2275,9 @@ class Strata:
                  own = self.own_size(f, m)
                  d = own or models[m]
                  tag = (fd.get("tag", "") + m).lower()
