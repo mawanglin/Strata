@@ -1,20 +1,8 @@
-diff -ru a/engine/src/hy4flash/run/hy4_gpu.h b/engine/src/hy4flash/run/hy4_gpu.h
 --- a/engine/src/hy4flash/run/hy4_gpu.h
 +++ b/engine/src/hy4flash/run/hy4_gpu.h
-@@ -405,7 +405,9 @@
-     if (cached < 0) {
-         hipDeviceProp_t dp{};
-         if (hipGetDeviceProperties(&dp, 0) == hipSuccess)
--            cached = (std::strncmp(dp.gcnArchName, "gfx10", 5) == 0) ? 1 : 0;
-+            // fnOS package (gfx906 patch 0004): Vega (gfx9: MI50 / MI60 / Radeon VII) has no WMMA either; it has the same
-+            // v_dot4_i32_i8 / v_dot2_f32_f16 the RDNA2 kernels use, so it takes the RDNA2 path everywhere.
-+            cached = (std::strncmp(dp.gcnArchName, "gfx10", 5) == 0 || std::strncmp(dp.gcnArchName, "gfx9", 4) == 0) ? 1 : 0;
-         else
-             cached = 0;
-     }
-@@ -413,6 +415,19 @@
- #endif
- }
+@@ -524,6 +524,19 @@
+ // evaluated per active device so mixed WMMA + non-WMMA --gpus pairs select the right kernels on each card (PR #7351 + L5).
+ inline bool hy4_is_rdna2() { return hy4_no_wmma(); }
  typedef _Float16 hv2 __attribute__((ext_vector_type(2)));
 +#if defined(__GFX9__)
 +// fnOS package (gfx906 patch 0004): the kernels are written for wave32 (lane = threadIdx.x & 31, shuffles within 32 lanes).

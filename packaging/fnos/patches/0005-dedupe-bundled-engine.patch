@@ -1,10 +1,18 @@
 diff --git a/server/index.mjs b/server/index.mjs
-index 9ccc107..90fdab3 100644
 --- a/server/index.mjs
 +++ b/server/index.mjs
-@@ -183,6 +183,17 @@ function shellState() {
- const bundledEngine = control && !process.env.STRATA_NO_BUNDLED_ENGINE
-   ? installBundledEngine({ bundleDir: process.env.STRATA_ENGINE_BUNDLE_DIR || resolve(HERE, '..', '..', 'engine-bundle'), components: componentsDirectory(), log: line => console.log(line) })
+@@ -54,7 +54,7 @@ import http from 'node:http';
+ import { homedir, tmpdir } from 'node:os';
+ import { statfsSync, lstatSync, createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+ import { pipeline } from 'node:stream/promises';
+-import { spawn } from 'node:child_process';
++import { execFile, spawn } from 'node:child_process';
+ import { basename, dirname, extname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
+ import { fileURLToPath } from 'node:url';
+ 
+@@ -260,6 +260,17 @@ const bringsEngine = control && !process.env.STRATA_NO_BUNDLED_ENGINE, engineBun
+ const bundledEngine = bringsEngine
+   ? installBundledEngine({ bundleDir: engineBundleDir, components: componentsDirectory(), log: line => console.log(line) })
    : Promise.resolve({ action: 'none' });
 +const dedupeFpkEngine = process.env.STRATA_FPK_DEDUPE_ENGINE;
 +if (dedupeFpkEngine) {
@@ -17,6 +25,6 @@ index 9ccc107..90fdab3 100644
 +    });
 +  }, () => {});
 +}
- const engineBundleDir = process.env.STRATA_ENGINE_BUNDLE_DIR || resolve(HERE, '..', '..', 'engine-bundle');
- /* An update from a per-GPU installer leaves its engine-bundle behind; it goes only when the same engine is complete in the store (sizes and hashes). */
+ /* The engine-bundle of an earlier installer goes only when the same engine is whole in the store. */
  cleanupAfterInstall(bundledEngine, { bundleDir: engineBundleDir, components: componentsDirectory() });
+ let bundledEngineSettled = !bringsEngine;

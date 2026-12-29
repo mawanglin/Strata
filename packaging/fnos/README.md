@@ -17,11 +17,11 @@
 
 | | 来源 | 在不在包里 |
 |---|---|---|
-| 网页界面和宿主（Node 服务） | 上游 `v0.2.44`（`464a7bde8`）的 `app/host`，构建时用 `npm ci && vite build` 重新构建 | 在 |
+| 网页界面和宿主（Node 服务） | 上游 `v0.2.45`（`233fe3b3d`）的 `app/host`，构建时用 `npm ci && vite build` 重新构建 | 在 |
 | Node 24.12.0 | nodejs.org 官方包（核对 SHA-256） | 在 |
-| Python 3.12 + 全部依赖（numpy、jinja2、Pillow …）+ 模型处理工具（自带 `strata-gguf-py`） | 上游 Terminal 包 `strata-control-0.1.96`（核对 SHA-256） | 在 |
-| 推理引擎 + GPU 运行库 + 图片读取器 | CUDA 版用上游 `v0.2.42` CUDA 13 组件（`0.1.94`，最新已发布主引擎），也可用最新源码自己编。gfx906 版默认用上游 `v0.2.44`（`464a7bde8` / `0.1.96`）源码自己编 | 在 |
-| 模型专用引擎 | CUDA 版用上游发布的官方组件：NemoChonk `0.1.96`（`v0.2.44`）、Hy4-Flash `0.1.95`（`v0.2.43`）、Qwen4 / DeepSeek-V4.1 / Muse-Glimmer `0.1.94`（`v0.2.42`）、Ling-3.2-Air 与 Inkling-2-Mini `0.1.83`（`v0.2.33`，均为各自已发布的最新版）。gfx906 版的 Inkling-2-Mini、Hy4-Flash 和 Qwen4 GGUF 引擎和主引擎一起，用同提交源码加本包的补丁编译 | 在 |
+| Python 3.12 + 全部依赖（numpy、jinja2、Pillow …）+ 模型处理工具（自带 `strata-gguf-py`） | 上游 Terminal 包 `strata-control-0.1.97`（核对 SHA-256） | 在 |
+| 推理引擎 + GPU 运行库 + 图片读取器 | CUDA 版用上游 `v0.2.45` CUDA 13 组件（`0.1.97`），也可用最新源码自己编。gfx906 版默认用上游 `v0.2.45`（`233fe3b3d` / `0.1.97`）源码自己编 | 在 |
+| 模型专用引擎 | CUDA 版用上游发布的官方组件：Qwen4 / Hy4-Flash / NemoChonk / DeepSeek-V4.1 / Muse-Glimmer `0.1.97`（`v0.2.45`）、Ling-3.2-Air 与 Inkling-2-Mini `0.1.83`（`v0.2.33`，均为各自已发布的最新版）。gfx906 版的 Inkling-2-Mini、Hy4-Flash 和 Qwen4 GGUF 引擎和主引擎一起，用同提交源码加本包的补丁编译 | 在 |
 | 网页端口的认证反向代理 | `app/bin/proxy.mjs`（Node 标准库，无第三方依赖） | 在 |
 | **NVIDIA 驱动的内核模块** | 飞牛应用中心的 `Nvidia-Driver-580` | **不在**：内核模块不可能放进应用包 |
 | **`libcuda.so.1`、`libnvidia-ml.so.1`** | 同上 | **不在**：它们必须和内核模块**同一个版本**，打进包里一旦驱动升级就会对不上。运行时只把这几个库做成符号链接放进应用自己的一个目录（`var/hostlibs`），再加进 `LD_LIBRARY_PATH`，不会把宿主机别的库带进来 |
@@ -269,10 +269,9 @@ sudo /var/apps/strata/target/bin/strata --help
 |---|---|---|
 | `gfx906/patches/0002-inkling-rocblas.patch` | 引擎源码（Inkling） | Inkling 的 BLAS 封装在 gfx906 上用 rocBLAS（见“gfx906 上 Inkling 读提示词用 rocBLAS”） |
 | `gfx906/patches/0003-inkling-moe-decode-gfx906.patch` | 引擎源码（Inkling） | 生成阶段专家层内核按格式特化，结果逐位一致（见“gfx906 上 Inkling 生成提速”） |
-| `gfx906/patches/0004-hy4-gfx906.patch` | 引擎源码（Hy4-Flash） | gfx9 走 RDNA2 的无 WMMA 内核，shuffle 默认宽度固定 32（见“gfx906 上跑 Tencent Hy4-Flash”） |
-| `gfx906/patches/0005-hip-headers.patch` | 引擎源码 | `kv_fp8.hpp` 在 gfx906 构建里先包含 HIP 运行时头文件，兼容层补 `cudaErrorInvalidValue`、`cudaErrorUnknown`、`cudaDevAttrIntegrated`、`cudaMemset2DAsync`、`cudaPointerAttributes`、`cudaPointerGetAttributes`；0.1.74 起 Qwen4、0.1.75 起主引擎、0.1.78 起 `qsa_select.cu` / `session.cpp`、0.1.96 起 `dflash2.cpp` 没有它编不过 |
-| `gfx906/patches/0007-gfx906-cuda-only-guards.patch` | 引擎源码 | `verify.cpp` 中 deferred GDN 批次校验入口以及 `q4_lite` 路径的 `ad102_qsa_gate_quantize`（含 `native_mmvq.hpp` 声明）补上 `STRATA_HIP_GFX906` 判断（0.1.96 起上游已在 `session.cpp` 全部 3 处与 `verify.cpp` 另一处原生加入保护，本补丁覆盖剩余 2 处） |
-| `gfx906/patches/0001-hip-compat-p2p-attributes.patch` | 引擎源码 | gfx906 兼容层缺 `cudaDeviceGetP2PAttribute`、`cudaDevP2PAttrNativeAtomicSupported`、`cudaDeviceGetPCIBusId` 的映射，0.1.69 新加的 `src/core/peer_experts.cpp`（两张卡之间借专家）编不过；补三行 `#define`。上游文档说 gfx906 构建“检查过能编”，但 0.1.69 这个提交编不过 |
+| `gfx906/patches/0004-hy4-gfx906.patch` | 引擎源码（Hy4-Flash） | gfx9 上 shuffle 默认宽度固定 32（v0.2.45 起上游已在 `hy4_gpu.h` 原生支持 gfx9 无 WMMA 路由，本补丁仅保留 wave32 shuffle 宽度封装） |
+| `gfx906/patches/0005-hip-headers.patch` | 引擎源码 | `kv_fp8.hpp` 在 gfx906 构建里先包含 HIP 运行时头文件，兼容层补 `cudaMemset2DAsync`（v0.2.45 起上游已在 `strata_hip.h` 原生吸收其余 5 个 CUDA 兼容映射） |
+| `gfx906/patches/0007-gfx906-cuda-only-guards.patch` | 引擎源码 | `verify.cpp` 中 deferred GDN 批次校验入口以及 `native_mmvq.hpp` 中 `ad102_qsa_gate_quantize` 声明补上 `STRATA_HIP_GFX906` 判断（v0.2.45 起上游已在 `verify.cpp` 调用处原生加入保护） |
 | `patches/0001-gpu-vendor.patch` | 宿主 | 只保留本变体厂商的卡（两个变体共用） |
 | `patches/0002-no-online-updates.patch` | 宿主 | 关掉引擎 / Control 的在线更新（两个变体共用） |
 | `patches/0003-q36-context-fallback.patch` | 宿主 | Qwen3.6 显存不够时自动降上下文并记住（两个变体共用；gfx906 不跑 Qwen3.6，不会触发） |
@@ -290,6 +289,7 @@ sudo /var/apps/strata/target/bin/strata --help
 |---|---|
 | `gfx906/patches/0001-hip-compat-stream-priority.patch` | 上游的 gfx906 兼容层已经有这两个映射（新的 0001 是另外三个映射） |
 | `gfx906/patches/0002-dsv41-on-gfx906.patch` | DeepSeek 旧版引擎上游不再支持 |
+| `gfx906/patches/0001-hip-compat-p2p-attributes.patch` | 上游已在 `engine/include/strata/platform/hip_compat/strata_hip.h` 原生吸收全部 3 个 P2P 映射（v0.2.45 同步时移除） |
 | `gfx906/patches/0006-libomp-notice.patch` | 上游已在 `tools/packaging/lib_notices.py` 与 `notices/llvm-openmp.txt` 原生内置（v0.2.44 同步时移除） |
 | `gfx906/patches/0008-gfx906-gemm-guards.patch` | 上游已在 `engine/src/prefill/gemm.cu` 原生吸收全部两处修复（v0.2.44 同步时移除） |
 | `patches/control/0001-gfx906-opt-in-and-backend.patch` 的前半（`STRATA_EXPERIMENTAL_GFX906`） | 上游已经把 gfx906 列进 AMD 显卡名单；后半（按包选后端）留下来，成了新的 `control/0001-backend-from-package.patch` |
@@ -420,7 +420,7 @@ VARIANT=gfx906 ENGINE_COMPONENT=/path/to/work-main/engine/$V \
     QWEN4_COMPONENT=/path/to/work/out/components/shapes/q4_lite/engine/$V packaging/fnos/build.sh
 ```
 
-`build.sh` 需要 Node 24.12+、python3、curl、`fnpack`（`~/.local/bin/fnpack` 或 `FNPACK=` 指定）、网络。两个变体的工作目录在 `packaging/fnos/build/<变体>/`，下载缓存共用 `packaging/fnos/build/cache/`。版本号形如 `0.2.44-1`（上游版本加本地小版本，见下面“版本号的写法”）。`HOST_REF` 决定网页宿主源码，`UPSTREAM_TAG` 决定 Control 的下载来源，`ENGINE_TAG` 决定默认 CUDA 主引擎与 Qwen4 / DeepSeek-V4.1 / Muse-Glimmer 的下载来源，`HY4_TAG` 决定 Hy4 的下载来源，`NEMOCHONK_TAG` 决定 NemoChonk 的下载来源，`SHAPE_TAG` 决定 Inkling 和 Ling 的下载来源。省略 CUDA 组件目录时，脚本下载并核对上游发布文件的 SHA-256。提供目录时，脚本核对目录中的组件清单及文件摘要。换上游版本时也要核对 `fnos/manifest` 的版本和打包补丁。
+`build.sh` 需要 Node 24.12+、python3、curl、`fnpack`（`~/.local/bin/fnpack` 或 `FNPACK=` 指定）、网络。两个变体的工作目录在 `packaging/fnos/build/<变体>/`，下载缓存共用 `packaging/fnos/build/cache/`。版本号形如 `0.2.45-1`（上游版本加本地小版本，见下面“版本号的写法”）。`HOST_REF` 决定网页宿主源码，`UPSTREAM_TAG` 决定 Control 的下载来源，`ENGINE_TAG` 决定默认 CUDA 主引擎与 Qwen4 / DeepSeek-V4.1 / Muse-Glimmer 的下载来源，`HY4_TAG` 决定 Hy4 的下载来源，`NEMOCHONK_TAG` 决定 NemoChonk 的下载来源，`SHAPE_TAG` 决定 Inkling 和 Ling 的下载来源。省略 CUDA 组件目录时，脚本下载并核对上游发布文件的 SHA-256。提供目录时，脚本核对目录中的组件清单及文件摘要。换上游版本时也要核对 `fnos/manifest` 的版本和打包补丁。
 
 ```bash
 packaging/fnos/tests/test_proxy.sh             # 认证代理（用户名密码、/v1 的 API Key（Strata 自己的）、转发、打开网页时的令牌、流式、WebSocket、HTTPS），42 项

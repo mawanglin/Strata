@@ -1,6 +1,6 @@
 --- a/strata_control/dsv41_family.py
 +++ b/strata_control/dsv41_family.py
-@@ -418,7 +418,8 @@
+@@ -422,7 +422,8 @@
  
  
  def hf_base(repo: str, revision: str) -> str:
@@ -48,8 +48,8 @@
          return [listed] if isinstance(listed, str) else list(listed)
 --- a/strata_control/hy4_gguf.py
 +++ b/strata_control/hy4_gguf.py
-@@ -283,12 +283,20 @@
-     return got[1] if got else None
+@@ -650,6 +650,14 @@
+     return None
  
  
 +def _hf_mirror(url: str, env: dict | None = None) -> str:
@@ -60,13 +60,31 @@
 +    return url
 +
 +
- def url_of(name: str, env: dict | None = None, shipped: Path | None = None) -> str:
+ def gsq_rco_urls(build: str, *, include_engram: bool = True, dfly: bool = True, vision: bool = True,
+                  env: dict | None = None, shipped: Path | None = None) -> dict[str, str]:
+     """Download URL map for an official ISTA-DASLab GSQ-RCO build: single-file trunk + shared BF16 Engram +
+@@ -658,7 +666,7 @@
+     if canon is None or not gsq_rco_released():
+         return {}
+     meta = GSQ_RCO_BUILDS[canon]
+-    base = f"https://huggingface.co/{GSQ_RCO_REPO}/resolve/{GSQ_RCO_REVISION}"
++    base = _hf_mirror(f"https://huggingface.co/{GSQ_RCO_REPO}/resolve/{GSQ_RCO_REVISION}", env)
+     out: dict[str, str] = {meta["file"]: f"{base}/{meta['file']}"}
+     if include_engram:
+         out[meta["engram_file"]] = f"{base}/{meta['engram_file']}"
+@@ -994,12 +1002,12 @@
      if name in COMPANION_FILES:
          c_url = companion_url_of(name, env=env, shipped=shipped)
          if c_url:
 -            return c_url
--    return f"{BASE}/{name}"
 +            return _hf_mirror(c_url, env)
+     if name in GSQ_RCO_FILES:
+-        return f"{GSQ_RCO_BASE}/{name}"
++        return _hf_mirror(f"{GSQ_RCO_BASE}/{name}", env)
+     if name in XYLOLABS_FILES:
+-        return f"{XYLOLABS_BASE}/{name}"
+-    return f"{BASE}/{name}"
++        return _hf_mirror(f"{XYLOLABS_BASE}/{name}", env)
 +    return _hf_mirror(f"{BASE}/{name}", env)
  
  
@@ -102,7 +120,7 @@
  def local_files(folder: str | os.PathLike, build: str | None = None) -> dict[str, Path]:
 --- a/strata_control/nemochonk_family.py
 +++ b/strata_control/nemochonk_family.py
-@@ -860,17 +860,25 @@
+@@ -867,17 +867,25 @@
      return []
  
  

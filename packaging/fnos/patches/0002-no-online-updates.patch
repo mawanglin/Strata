@@ -1,19 +1,18 @@
 diff --git a/server/index.mjs b/server/index.mjs
-index e3f0da2..9ccc107 100644
 --- a/server/index.mjs
 +++ b/server/index.mjs
-@@ -154,6 +154,10 @@ const imageModels = createImageModels({ dataDir: store.DATA_DIR, modelsDir: () =
- /* The installed app ships Strata Control (python + strata_control) next to the host; a source checkout has none and keeps its older paths. */
+@@ -229,6 +229,10 @@ const imageModels = createImageModels({ dataDir: store.DATA_DIR, modelsDir: () =
+ /* The installed app ships Strata Control next to the host; a source checkout has none. */
  const CONTROL = findControl();
  const control = createControl({ control: CONTROL, log: line => console.log(line) });
 +/* fnOS package: the engine and Control come with the .fpk (STRATA_FPK_NO_UPDATES=1). Without update / updateCheck the
 +   Settings screen offers no component update (capabilities.componentUpdates is false), an update-engine / update-strata operation is
 +   refused, and nothing reaches the update feed for them; a newer version is a newer .fpk installed in the fnOS App Center. */
 +if (control && process.env.STRATA_FPK_NO_UPDATES === '1') { delete control.update; delete control.updateCheck; }
- // Files a run as administrator made in Strata's own folders (owner Administrators) are given back to the user at every start; best effort, never blocks.
+ // What a run as administrator made in Strata's own folders is given back to the user.
  if (control && process.platform === 'win32' && !process.env.STRATA_NO_REPAIR_ACCESS) void control.repairAccess().catch(() => {});
- /* Which window shows the page (the app window or, when that cannot run, a browser tab) and what only the app window can do: app-ui.mjs. */
-@@ -1796,6 +1800,12 @@ async function api(req, res, path, method, url) {
+ /* The app window, or a browser tab where that cannot run: app-ui.mjs. */
+@@ -2193,6 +2197,12 @@ async function api(req, res, path, method, url) {
        throw err;
      }
    }
@@ -23,6 +22,6 @@ index e3f0da2..9ccc107 100644
 +      strata: { installedVersion: process.env.STRATA_APP_VERSION || null, status: 'unavailable', canInstall: false, message },
 +      engine: { installedVersion: null, status: 'unavailable', canInstall: false, message } });
 +  }
-   if (path === '/api/updates/check' && method === 'GET' && control?.updateCheck) return json(res, 200, await checkComponentUpdates({ control, appUpdater, appVersion: process.env.STRATA_APP_VERSION || null }));
-   if (path === '/api/updates/check' && method === 'GET') return json(res, 200, await checkUpdates({ appVersion:appVersionToShow(setupState().app.version,native.state().version), engineVersion:native.state().available?(native.state().installed?.engine?.version??null):(await engine.config()).engine.version }));
- 
+   if (path === '/api/updates/check' && method === 'GET' && control?.updateCheck) return json(res, 200, updateReviews.register(await checkComponentUpdates({ control, appUpdater, appVersion: process.env.STRATA_APP_VERSION || null })));
+   if (path === '/api/updates/blocker' && method === 'GET') return json(res,200,{ reason: await updateBlocker() });
+   if (path === '/api/updates/status' && method === 'GET') return json(res,200,await updateReviews.status());

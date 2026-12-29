@@ -11,16 +11,7 @@
  
 --- a/engine/src/core/verify.cpp
 +++ b/engine/src/core/verify.cpp
-@@ -4542,7 +4542,7 @@
-                 bool gate_quantized = false;
-                 if (!qsa_gated_q8_done && !qsa_fused_gq) {
-                     if (st.kv_rot || st.kv_hybrid) fwht256_inplace_cuda(attn_ + tb * NH * HD, (int64_t) n * NH, cs);   // back: H^-1 = H
--#if defined(STRATA_Q4_OPT) && !defined(__HIPCC__) && !defined(STRATA_USE_HIP) && !defined(STRATA_GPU_METAL)
-+#if defined(STRATA_Q4_OPT) && !defined(__HIPCC__) && !defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906) && !defined(STRATA_GPU_METAL)
-                     // QIL can produce a second layout; LoRA consumers still need the FP32 buffer.
-                     static const bool explicit_qil = std::getenv("STRATA_QIL") != nullptr;
-                     if (!explicit_qil && native_qsa_enabled()
-@@ -8145,7 +8145,7 @@
+@@ -8337,7 +8337,7 @@
      std::fprintf(stderr, "strata verify: batch windows of up to %d sequences, run slot by slot in the Metal window\n", (int) slots.size());
      return true;
  #endif

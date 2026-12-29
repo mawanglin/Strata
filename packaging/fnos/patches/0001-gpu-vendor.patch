@@ -1,8 +1,7 @@
 diff --git a/server/hardware.mjs b/server/hardware.mjs
-index d53889e..cb162d0 100644
 --- a/server/hardware.mjs
 +++ b/server/hardware.mjs
-@@ -195,6 +195,13 @@ async function detectGpus(platform, totalGb) {
+@@ -191,6 +191,13 @@ async function detectGpus(platform, totalGb) {
        for(const card of windowsOtherGpus(rows,dx))gpus.push({...card,index:gpus.length,unified:false,backend:'vulkan'});
      }catch{}
    }
@@ -13,6 +12,6 @@ index d53889e..cb162d0 100644
 +  if(fpkVendor&&gpus.some(g=>g.vendor===fpkVendor)){
 +    for(let i=gpus.length-1;i>=0;i--)if(gpus[i].vendor!==fpkVendor)gpus.splice(i,1);
 +  }
-   gpus.forEach((g,i)=>{g.index=i;});
+   gpus.forEach((g,i)=>{g.index=i; g.unified = sharesMemory(g);});
  
    return gpus;

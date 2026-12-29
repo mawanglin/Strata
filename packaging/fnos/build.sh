@@ -15,7 +15,7 @@
 # gfx906 版连 ROCm 运行库和 rocBLAS 内核都在引擎组件里，只需要内核的 amdgpu 驱动。
 #
 # 环境变量：
-#   UPSTREAM_TAG   上游 release 标签（默认 v0.2.44）
+#   UPSTREAM_TAG   上游 release 标签（默认 v0.2.45）
 #   HOST_REF       构建网页界面的 Git ref（自定义 UPSTREAM_TAG 时默认使用该标签）
 #   CONTROL_ASSET / ENGINE_ASSET / NODE_VERSION  见下面的默认值，换版本时连同校验值一起改
 #   BUILD_NUMBER   版本号里的本地小版本（默认 1）
@@ -28,18 +28,18 @@
 set -euo pipefail
 
 UPSTREAM_REPO="${UPSTREAM_REPO:-Niko1221/Strata}"
-HOST_REF="${HOST_REF:-${UPSTREAM_TAG:-464a7bde8c67caf98a65a971fa8bc9856720941c}}"
-UPSTREAM_TAG="${UPSTREAM_TAG:-v0.2.44}"
-CONTROL_ASSET="${CONTROL_ASSET:-strata-control-0.1.96-linux-x86_64.tar.gz}"
-ENGINE_TAG="${ENGINE_TAG:-v0.2.42}"
-ENGINE_ASSET="${ENGINE_ASSET:-strata-engine-0.1.94-linux-x86_64-cuda-cuda13.tar.gz}"
-QWEN4_ASSET="${QWEN4_ASSET:-strata-q4-lite-0.1.94-linux-x86_64-cuda-cuda13.tar.gz}"
-DSV41_ASSET="${DSV41_ASSET:-strata-dsv41-0.1.94-linux-x86_64-cuda-cuda13.tar.gz}"
-GLIMMER_ASSET="${GLIMMER_ASSET:-strata-glimmer-0.1.94-linux-x86_64-cuda-cuda13.tar.gz}"
-HY4_TAG="${HY4_TAG:-v0.2.43}"
-HY4_ASSET="${HY4_ASSET:-strata-hy4-0.1.95-linux-x86_64-cuda-cuda13.tar.gz}"
-NEMOCHONK_TAG="${NEMOCHONK_TAG:-v0.2.44}"
-NEMOCHONK_ASSET="${NEMOCHONK_ASSET:-strata-nemochonk-0.1.96-linux-x86_64-cuda-cuda13.tar.gz}"
+HOST_REF="${HOST_REF:-${UPSTREAM_TAG:-233fe3b3d56092434d36943ce7128b102cda3534}}"
+UPSTREAM_TAG="${UPSTREAM_TAG:-v0.2.45}"
+CONTROL_ASSET="${CONTROL_ASSET:-strata-control-0.1.97-linux-x86_64.tar.gz}"
+ENGINE_TAG="${ENGINE_TAG:-v0.2.45}"
+ENGINE_ASSET="${ENGINE_ASSET:-strata-engine-0.1.97-linux-x86_64-cuda-cuda13.tar.gz}"
+QWEN4_ASSET="${QWEN4_ASSET:-strata-q4-lite-0.1.97-linux-x86_64-cuda-cuda13.tar.gz}"
+DSV41_ASSET="${DSV41_ASSET:-strata-dsv41-0.1.97-linux-x86_64-cuda-cuda13.tar.gz}"
+GLIMMER_ASSET="${GLIMMER_ASSET:-strata-glimmer-0.1.97-linux-x86_64-cuda-cuda13.tar.gz}"
+HY4_TAG="${HY4_TAG:-v0.2.45}"
+HY4_ASSET="${HY4_ASSET:-strata-hy4-0.1.97-linux-x86_64-cuda-cuda13.tar.gz}"
+NEMOCHONK_TAG="${NEMOCHONK_TAG:-v0.2.45}"
+NEMOCHONK_ASSET="${NEMOCHONK_ASSET:-strata-nemochonk-0.1.97-linux-x86_64-cuda-cuda13.tar.gz}"
 SHAPE_TAG="${SHAPE_TAG:-v0.2.33}"
 INKLING_ASSET="${INKLING_ASSET:-strata-inkling-0.1.83-linux-x86_64-cuda-cuda13.tar.gz}"
 LING32_ASSET="${LING32_ASSET:-strata-ling32-0.1.83-linux-x86_64-cuda-cuda13.tar.gz}"
