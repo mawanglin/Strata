@@ -13,9 +13,9 @@
 set -euo pipefail
 WORK="$(mkdir -p "${1:?usage: build-engine-docker.sh <work dir>}" && cd "$1" && pwd)"
 HERE="$(cd "$(dirname "$0")" && pwd)"
-# 上游 v0.2.34 的 eb6613fa60b2（Control 0.1.84，engine/CMakeLists.txt 的版本 0.1.84）。q4_lite 另跑一次：SHAPE=q4_lite INKLING=0 HY4=0
-ENGINE_COMMIT="${ENGINE_COMMIT:-eb6613fa60b2}"
-PKGVER="${PKGVER:-0.1.84}"
+# 上游 v0.2.44 的 464a7bde8c67（Control 0.1.96，engine/CMakeLists.txt 的版本 0.1.96）。q4_lite 另跑一次：SHAPE=q4_lite INKLING=0 HY4=0
+ENGINE_COMMIT="${ENGINE_COMMIT:-464a7bde8c67}"
+PKGVER="${PKGVER:-0.1.96}"
 IMAGE="${IMAGE:-ubuntu:22.04}"
 SUDO=""; [ "$(id -u)" = 0 ] || docker info >/dev/null 2>&1 || SUDO="sudo"
 

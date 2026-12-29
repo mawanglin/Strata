@@ -1,8 +1,8 @@
 --- a/engine/include/strata/kernels/kv_fp8.hpp
 +++ b/engine/include/strata/kernels/kv_fp8.hpp
-@@ -16,6 +16,10 @@
- #include <cstdint>
- #include <cstring>
+@@ -20,6 +20,10 @@
+ #include <cuda_fp8.h>
+ #endif
  
 +#if defined(__HIPCC__) && defined(STRATA_HIP_GFX906)
 +#include <hip/hip_runtime.h>

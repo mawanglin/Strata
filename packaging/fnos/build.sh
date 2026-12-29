@@ -15,7 +15,7 @@
 # gfx906 版连 ROCm 运行库和 rocBLAS 内核都在引擎组件里，只需要内核的 amdgpu 驱动。
 #
 # 环境变量：
-#   UPSTREAM_TAG   上游 release 标签（默认 v0.2.34）
+#   UPSTREAM_TAG   上游 release 标签（默认 v0.2.44）
 #   HOST_REF       构建网页界面的 Git ref（自定义 UPSTREAM_TAG 时默认使用该标签）
 #   CONTROL_ASSET / ENGINE_ASSET / NODE_VERSION  见下面的默认值，换版本时连同校验值一起改
 #   BUILD_NUMBER   版本号里的本地小版本（默认 1）
@@ -28,16 +28,21 @@
 set -euo pipefail
 
 UPSTREAM_REPO="${UPSTREAM_REPO:-Niko1221/Strata}"
-HOST_REF="${HOST_REF:-${UPSTREAM_TAG:-eb6613fa60b2cf8ce565bd240950988ff67baf22}}"
-UPSTREAM_TAG="${UPSTREAM_TAG:-v0.2.34}"
-CONTROL_ASSET="${CONTROL_ASSET:-strata-control-0.1.84-linux-x86_64.tar.gz}"
-ENGINE_TAG="${ENGINE_TAG:-v0.2.34}"
-ENGINE_ASSET="${ENGINE_ASSET:-strata-engine-0.1.84-linux-x86_64-cuda-cuda13.tar.gz}"
+HOST_REF="${HOST_REF:-${UPSTREAM_TAG:-464a7bde8c67caf98a65a971fa8bc9856720941c}}"
+UPSTREAM_TAG="${UPSTREAM_TAG:-v0.2.44}"
+CONTROL_ASSET="${CONTROL_ASSET:-strata-control-0.1.96-linux-x86_64.tar.gz}"
+ENGINE_TAG="${ENGINE_TAG:-v0.2.42}"
+ENGINE_ASSET="${ENGINE_ASSET:-strata-engine-0.1.94-linux-x86_64-cuda-cuda13.tar.gz}"
+QWEN4_ASSET="${QWEN4_ASSET:-strata-q4-lite-0.1.94-linux-x86_64-cuda-cuda13.tar.gz}"
+DSV41_ASSET="${DSV41_ASSET:-strata-dsv41-0.1.94-linux-x86_64-cuda-cuda13.tar.gz}"
+GLIMMER_ASSET="${GLIMMER_ASSET:-strata-glimmer-0.1.94-linux-x86_64-cuda-cuda13.tar.gz}"
+HY4_TAG="${HY4_TAG:-v0.2.43}"
+HY4_ASSET="${HY4_ASSET:-strata-hy4-0.1.95-linux-x86_64-cuda-cuda13.tar.gz}"
+NEMOCHONK_TAG="${NEMOCHONK_TAG:-v0.2.44}"
+NEMOCHONK_ASSET="${NEMOCHONK_ASSET:-strata-nemochonk-0.1.96-linux-x86_64-cuda-cuda13.tar.gz}"
 SHAPE_TAG="${SHAPE_TAG:-v0.2.33}"
 INKLING_ASSET="${INKLING_ASSET:-strata-inkling-0.1.83-linux-x86_64-cuda-cuda13.tar.gz}"
 LING32_ASSET="${LING32_ASSET:-strata-ling32-0.1.83-linux-x86_64-cuda-cuda13.tar.gz}"
-QWEN4_ASSET="${QWEN4_ASSET:-strata-q4-lite-0.1.84-linux-x86_64-cuda-cuda13.tar.gz}"
-HY4_ASSET="${HY4_ASSET:-strata-hy4-0.1.83-linux-x86_64-cuda-cuda13.tar.gz}"
 NODE_VERSION="${NODE_VERSION:-24.12.0}"
 # nodejs.org 的 SHASUMS256.txt 里 v24.12.0 linux-x64 的值（和 apps/desktop/scripts/fetch-node.sh 记录的一致）。
 NODE_SHA256="${NODE_SHA256:-6159227e0af7d7c3c6bb2fa900452b04a6cb8841a702a79acc613209d70b04d0}"
@@ -111,7 +116,10 @@ if [ "${VARIANT}" = cuda ]; then
     fetch_release_asset "${SHAPE_TAG}" "${INKLING_ASSET}"
     fetch_release_asset "${SHAPE_TAG}" "${LING32_ASSET}"
     [ -n "${CUDA_QWEN4_COMPONENT:-}" ] || fetch_release_asset "${ENGINE_TAG}" "${QWEN4_ASSET}"
-    fetch_release_asset "${SHAPE_TAG}" "${HY4_ASSET}"
+    fetch_release_asset "${HY4_TAG}" "${HY4_ASSET}"
+    fetch_release_asset "${NEMOCHONK_TAG}" "${NEMOCHONK_ASSET}"
+    fetch_release_asset "${ENGINE_TAG}" "${DSV41_ASSET}"
+    fetch_release_asset "${ENGINE_TAG}" "${GLIMMER_ASSET}"
 fi
 NODE_TGZ="node-v${NODE_VERSION}-linux-x64.tar.gz"
 fetch "https://nodejs.org/dist/v${NODE_VERSION}/${NODE_TGZ}" "${CACHE}/${NODE_TGZ}" "${NODE_SHA256}"
@@ -204,6 +212,9 @@ if [ "${VARIANT}" = cuda ]; then
     bundle_cuda_shape ling32 "${LING32_ASSET}"
     bundle_cuda_shape q4_lite "${QWEN4_ASSET}" "${CUDA_QWEN4_COMPONENT:-}"
     bundle_cuda_shape hy4 "${HY4_ASSET}"
+    bundle_cuda_shape nemochonk "${NEMOCHONK_ASSET}"
+    bundle_cuda_shape dsv41 "${DSV41_ASSET}"
+    bundle_cuda_shape glimmer "${GLIMMER_ASSET}"
 elif [ -n "${INKLING_COMPONENT:-}" ]; then
     INKLING_COMPONENT="$(cd "${INKLING_COMPONENT}" && pwd)"
     log "Inkling-2-Mini engine (${INKLING_COMPONENT})"

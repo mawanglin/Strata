@@ -1,6 +1,30 @@
+--- a/strata_control/dsv41_family.py
++++ b/strata_control/dsv41_family.py
+@@ -418,7 +418,8 @@
+ 
+ 
+ def hf_base(repo: str, revision: str) -> str:
+-    return f"https://huggingface.co/{repo}/resolve/{revision}"
++    ep = (os.environ.get("HF_ENDPOINT") or "").strip().rstrip("/")
++    return f"{ep if ep.startswith(('http://', 'https://')) else 'https://huggingface.co'}/{repo}/resolve/{revision}"
+ 
+ 
+ _SHARD_RE = re.compile(r"^(.*)-(\d{5})-of-(\d{5})\.gguf$", re.IGNORECASE)
+--- a/strata_control/glimmer_family.py
++++ b/strata_control/glimmer_family.py
+@@ -514,7 +514,8 @@
+ 
+ 
+ def hf_base(repo: str, revision: str) -> str:
+-    return f"https://huggingface.co/{repo}/resolve/{revision}"
++    ep = (os.environ.get("HF_ENDPOINT") or "").strip().rstrip("/")
++    return f"{ep if ep.startswith(('http://', 'https://')) else 'https://huggingface.co'}/{repo}/resolve/{revision}"
+ 
+ 
+ def urls_for(filename: str, src: str | None = None) -> list[str]:
 --- a/strata_control/hy4_family.py
 +++ b/strata_control/hy4_family.py
-@@ -121,8 +121,21 @@
+@@ -122,8 +122,21 @@
      return []
  
  
@@ -22,9 +46,34 @@
      listed = (source.get("files") or {}).get(name)
      if listed:
          return [listed] if isinstance(listed, str) else list(listed)
+--- a/strata_control/hy4_gguf.py
++++ b/strata_control/hy4_gguf.py
+@@ -283,12 +283,20 @@
+     return got[1] if got else None
+ 
+ 
++def _hf_mirror(url: str, env: dict | None = None) -> str:
++    """fnOS package: rewrite huggingface.co through HF_ENDPOINT when set; pinned sizes and SHA-256 still apply."""
++    ep = ((os.environ if env is None else env).get("HF_ENDPOINT") or "").strip().rstrip("/")
++    if ep.startswith(("http://", "https://")) and url.startswith("https://huggingface.co/"):
++        return ep + url[len("https://huggingface.co"):]
++    return url
++
++
+ def url_of(name: str, env: dict | None = None, shipped: Path | None = None) -> str:
+     if name in COMPANION_FILES:
+         c_url = companion_url_of(name, env=env, shipped=shipped)
+         if c_url:
+-            return c_url
+-    return f"{BASE}/{name}"
++            return _hf_mirror(c_url, env)
++    return _hf_mirror(f"{BASE}/{name}", env)
+ 
+ 
+ def pins() -> dict[str, tuple[int, str]]:
 --- a/strata_control/inkling_family.py
 +++ b/strata_control/inkling_family.py
-@@ -256,14 +256,24 @@
+@@ -448,14 +448,24 @@
      return []
  
  
@@ -51,3 +100,33 @@
  
  
  def local_files(folder: str | os.PathLike, build: str | None = None) -> dict[str, Path]:
+--- a/strata_control/nemochonk_family.py
++++ b/strata_control/nemochonk_family.py
+@@ -860,17 +860,25 @@
+     return []
+ 
+ 
++def _hf_mirror(url: str) -> str:
++    """fnOS package: rewrite huggingface.co through HF_ENDPOINT when set; pinned sizes and SHA-256 still apply."""
++    ep = (os.environ.get("HF_ENDPOINT") or "").strip().rstrip("/")
++    if ep.startswith(("http://", "https://")) and url.startswith("https://huggingface.co/"):
++        return ep + url[len("https://huggingface.co"):]
++    return url
++
++
+ def urls_for(name: str, source: dict) -> list[str]:
+     """The URL of one file at one source (a tokenizer file lives under tokenizer/ at the repository; a pack at its root; CHiPS packs map to their upstream Ultra/Compact filenames)."""
+     listed = (source.get("files") or {}).get(name)
+     if listed:
+-        return [listed] if isinstance(listed, str) else list(listed)
++        return [_hf_mirror(u) for u in ([listed] if isinstance(listed, str) else list(listed))]
+     base = source.get("base") or ""
+     if not base:
+         return []
+     sub = f"{TOKENIZER_DIR}/" if name in TOKENIZER_FILES else ""
+     remote_name = REMOTE_FILENAMES.get(name, name)
+-    return [f"{base}/{sub}{remote_name}"]
++    return [_hf_mirror(f"{base}/{sub}{remote_name}")]
+ 
+ 
+ def local_files(folder: str | os.PathLike) -> dict[str, Path]:
