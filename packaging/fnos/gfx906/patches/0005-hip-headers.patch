@@ -13,12 +13,13 @@
  #else
 --- a/engine/include/strata/platform/hip_compat/strata_hip.h
 +++ b/engine/include/strata/platform/hip_compat/strata_hip.h
-@@ -27,6 +27,8 @@
+@@ -27,6 +27,9 @@
  #define cudaError_t hipError_t
  #define cudaSuccess hipSuccess
  #define cudaErrorNotReady hipErrorNotReady
 +#define cudaErrorInvalidValue hipErrorInvalidValue
 +#define cudaErrorUnknown hipErrorUnknown
++#define cudaPointerAttributes hipPointerAttribute_t
  #define cudaErrorMemoryAllocation hipErrorOutOfMemory
  #define cudaErrorStreamCaptureUnsupported hipErrorStreamCaptureUnsupported
  #define cudaErrorPeerAccessAlreadyEnabled hipErrorPeerAccessAlreadyEnabled
@@ -30,11 +31,12 @@
  
  // ---- runtime: functions ----------------------------------------------------------------------------------
  #define cudaGetErrorString hipGetErrorString
-@@ -112,6 +115,7 @@
+@@ -112,6 +116,8 @@
  #define cudaMemcpy2DAsync hipMemcpy2DAsync
  #define cudaMemset hipMemset
  #define cudaMemsetAsync hipMemsetAsync
 +#define cudaMemset2DAsync hipMemset2DAsync
++#define cudaPointerGetAttributes hipPointerGetAttributes
  // Mapped host memory is how the GPU and the CPU talk inside a running graph (the doorbells, the CPU experts'
  // results, the verify flags): a kernel spins on a word the CPU writes, and the CPU on a word the kernel writes.
  // On AMD that needs FINE-GRAINED (coherent) memory - coarse-grained host memory may sit in the GPU's L2 for the

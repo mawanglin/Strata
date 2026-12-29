@@ -270,8 +270,8 @@ sudo /var/apps/strata/target/bin/strata --help
 | `gfx906/patches/0002-inkling-rocblas.patch` | 引擎源码（Inkling） | Inkling 的 BLAS 封装在 gfx906 上用 rocBLAS（见“gfx906 上 Inkling 读提示词用 rocBLAS”） |
 | `gfx906/patches/0003-inkling-moe-decode-gfx906.patch` | 引擎源码（Inkling） | 生成阶段专家层内核按格式特化，结果逐位一致（见“gfx906 上 Inkling 生成提速”） |
 | `gfx906/patches/0004-hy4-gfx906.patch` | 引擎源码（Hy4-Flash） | gfx9 走 RDNA2 的无 WMMA 内核，shuffle 默认宽度固定 32（见“gfx906 上跑 Tencent Hy4-Flash”） |
-| `gfx906/patches/0005-hip-headers.patch` | 引擎源码 | `kv_fp8.hpp` 在 gfx906 构建里先包含 HIP 运行时头文件，兼容层补 `cudaErrorInvalidValue`、`cudaErrorUnknown`、`cudaDevAttrIntegrated`、`cudaMemset2DAsync`；0.1.74 起 Qwen4、0.1.75 起主引擎、0.1.78 起 `qsa_select.cu` / `session.cpp` 没有它编不过 |
-| `gfx906/patches/0007-gfx906-cuda-only-guards.patch` | 引擎源码 | `verify.cpp` 中 deferred GDN 的批次校验入口补上 `STRATA_HIP_GFX906` 判断（0.1.96 起上游已在 `session.cpp` 全部 3 处与 `verify.cpp` 另一处原生加入 `STRATA_HIP_GFX906` 保护，本补丁仅保留剩余 1 处） |
+| `gfx906/patches/0005-hip-headers.patch` | 引擎源码 | `kv_fp8.hpp` 在 gfx906 构建里先包含 HIP 运行时头文件，兼容层补 `cudaErrorInvalidValue`、`cudaErrorUnknown`、`cudaDevAttrIntegrated`、`cudaMemset2DAsync`、`cudaPointerAttributes`、`cudaPointerGetAttributes`；0.1.74 起 Qwen4、0.1.75 起主引擎、0.1.78 起 `qsa_select.cu` / `session.cpp`、0.1.96 起 `dflash2.cpp` 没有它编不过 |
+| `gfx906/patches/0007-gfx906-cuda-only-guards.patch` | 引擎源码 | `verify.cpp` 中 deferred GDN 批次校验入口以及 `q4_lite` 路径的 `ad102_qsa_gate_quantize`（含 `native_mmvq.hpp` 声明）补上 `STRATA_HIP_GFX906` 判断（0.1.96 起上游已在 `session.cpp` 全部 3 处与 `verify.cpp` 另一处原生加入保护，本补丁覆盖剩余 2 处） |
 | `gfx906/patches/0001-hip-compat-p2p-attributes.patch` | 引擎源码 | gfx906 兼容层缺 `cudaDeviceGetP2PAttribute`、`cudaDevP2PAttrNativeAtomicSupported`、`cudaDeviceGetPCIBusId` 的映射，0.1.69 新加的 `src/core/peer_experts.cpp`（两张卡之间借专家）编不过；补三行 `#define`。上游文档说 gfx906 构建“检查过能编”，但 0.1.69 这个提交编不过 |
 | `patches/0001-gpu-vendor.patch` | 宿主 | 只保留本变体厂商的卡（两个变体共用） |
 | `patches/0002-no-online-updates.patch` | 宿主 | 关掉引擎 / Control 的在线更新（两个变体共用） |
